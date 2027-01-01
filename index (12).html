@@ -1,0 +1,1521 @@
+<!DOCTYPE html>
+<html lang="pt-BR" translate="no" class="notranslate">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Finanças — Controle Financeiro Pessoal</title>
+<meta name="description" content="Dashboard, gastos, receitas, parcelas, contas fixas, metas e insights financeiros." />
+<link rel="manifest" href="./manifest.json" />
+<meta name="theme-color" content="#07211A" />
+<meta name="google" content="notranslate" />
+<style>input, select, textarea { margin-bottom: 6px; }</style>
+<link rel="icon" href="./icon-192.png" />
+<link rel="apple-touch-icon" href="./icon-192.png" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="Finanças" />
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600;9..144,700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600;700&display=swap');
+  * { box-sizing: border-box; }
+  html, body, #root { margin: 0; height: 100%; }
+  body { font-family: 'Inter', system-ui, sans-serif; }
+  ::-webkit-scrollbar { height: 6px; width: 6px; }
+  .ledger-num { font-family: 'JetBrains Mono', monospace; }
+  .display-font { font-family: 'Fraunces', serif; }
+  .tab-chip { transition: all .15s ease; }
+  .tab-chip:active { transform: scale(0.96); }
+  input, select, textarea { font-family: 'Inter', sans-serif; }
+  button { font-family: 'Inter', sans-serif; cursor: pointer; }
+  #boot-loading { position: fixed; inset: 0; display:flex; align-items:center; justify-content:center;
+    background:#F1F4EF; color:#114B3F; font-family:'Inter',sans-serif; }
+</style>
+
+<script type="importmap">
+{
+  "imports": {
+    "react": "https://esm.sh/react@18.3.1",
+    "react/": "https://esm.sh/react@18.3.1/",
+    "react-dom": "https://esm.sh/react-dom@18.3.1?external=react",
+    "react-dom/client": "https://esm.sh/react-dom@18.3.1/client?external=react",
+    "lucide-react": "https://esm.sh/lucide-react@0.383.0?external=react",
+    "recharts": "https://esm.sh/recharts@2.12.7?external=react,react-dom"
+  }
+}
+</script>
+<script>
+  // Se o app não abrir, mostra o motivo em vez de ficar carregando para sempre
+  function bootError(msg) {
+    var el = document.getElementById("boot-loading");
+    if (el) { el.style.padding = "24px"; el.style.textAlign = "center"; el.textContent = "Não foi possível abrir o app: " + msg; }
+  }
+  window.addEventListener("error", function (e) { bootError(e.message || ("falha ao carregar " + ((e.target && e.target.src) || "um arquivo"))); }, true);
+  setTimeout(function () { bootError("demorou demais. Verifique a internet e recarregue a página."); }, 20000);
+</script>
+</head>
+<body>
+<div id="root"><div id="boot-loading">Carregando…</div></div>
+
+<script src="https://unpkg.com/@babel/standalone@7.24.7/babel.min.js"></script>
+
+<script type="text/babel" data-type="module" data-presets="react">
+import React, { useState, useEffect, useMemo, useCallback } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  Pencil, Wallet, TrendingUp, TrendingDown, PiggyBank, Target, CreditCard,
+  Plus, Trash2, X, Search, Sparkles, ArrowUpRight, ArrowDownRight,
+  Repeat, Tag, Pause, Play, Check, AlertTriangle, Settings2,
+  LineChart as LineChartIcon, PieChartIcon, Moon, Sun, Download, RotateCcw
+} from "lucide-react";
+import {
+  PieChart, Pie, Cell, BarChart, Bar, LineChart, Line, XAxis, YAxis,
+  Tooltip, ResponsiveContainer, CartesianGrid, Legend
+} from "recharts";
+
+/* ---------------- Local persistence (browser localStorage) ---------------- */
+const STORAGE_KEY = "financas-app-data-v1";
+const storage = {
+  get: async () => {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) throw new Error("not found");
+    return { value: raw };
+  },
+  set: async (value) => {
+    window.localStorage.setItem(STORAGE_KEY, value);
+    return { value };
+  },
+};
+
+/* ---------------- Helpers ---------------- */
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const fmt = (n) => (Number(n) || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+const fmtPct = (n) => `${(Number(n) || 0).toFixed(0)}%`;
+const monthKeyOf = (iso) => (iso || "").slice(0, 7);
+const todayISO = () => new Date().toISOString().slice(0, 10);
+const nowMonthKey = () => todayISO().slice(0, 7);
+const monthLabel = (mk) => {
+  const [y, m] = mk.split("-").map(Number);
+  return new Date(y, m - 1, 1).toLocaleDateString("pt-BR", { month: "short", year: "2-digit" });
+};
+const addMonths = (mk, n) => {
+  const [y, m] = mk.split("-").map(Number);
+  const d = new Date(y, m - 1 + n, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+};
+const addMonthsToDate = (iso, n) => {
+  const d = new Date(iso);
+  d.setMonth(d.getMonth() + n);
+  return d.toISOString().slice(0, 10);
+};
+const daysInMonth = (mk) => {
+  const [y, m] = mk.split("-").map(Number);
+  return new Date(y, m, 0).getDate();
+};
+const dayOfMonthNow = () => new Date().getDate();
+
+const PALETTE = ["#2F7A6B","#D4A017","#C1443C","#5B7FBA","#8E6BB0","#3F9142",
+  "#B8562F","#4FA98C","#946846","#5C6BC0","#A0785A","#6E8B3D","#B0507A","#3B8EA5"];
+
+const DEFAULT_CATEGORIES = [
+  "Alimentação","Mercado","Restaurantes","Transporte","Combustível","Saúde",
+  "Farmácia","Educação","Moradia","Lazer","Viagem","Presentes","Assinaturas",
+  "Impostos","Animais","Roupas","Eletrônicos","Outros"
+].map((nome, i) => ({ id: uid(), nome, cor: PALETTE[i % PALETTE.length], orcamento: 0 }));
+
+const DEFAULT_DATA = {
+  expenses: [], incomes: [], purchases: [], recurring: [],
+  fixa: [], ops: [], quotes: {}, proventos: [], agenda: [], notes: [], hist: {}, cursos: [], cards: [], contas: [], transfers: [],
+  categories: DEFAULT_CATEGORIES, goals: [], investments: [],
+  settings: { theme: "light" },
+};
+
+/* ---------------- Theme ---------------- */
+const useTheme = (theme) => {
+  const light = { bg: "#F1F4EF", surface: "#FFFFFF", surfaceAlt: "#E8EEE8", text: "#16241F",
+    textMuted: "#5B6B62", primary: "#114B3F", primarySoft: "#E4EFE9", accent: "#D4A017",
+    danger: "#C1443C", border: "#DCE4DC" };
+  const dark = { bg: "#040A08", surface: "#0B1512", surfaceAlt: "#111F1A", text: "#E6EFEA",
+    textMuted: "#8FA69B", primary: "#237A5F", primarySoft: "#111F1A", accent: "#D9AE38",
+    danger: "#D9644D", border: "#182B24" };
+  return theme === "dark" ? dark : light;
+};
+
+/* ---------------- App ---------------- */
+function App() {
+  const [data, setData] = useState(DEFAULT_DATA);
+  const [loaded, setLoaded] = useState(false);
+  const [tab, setTab] = useState("dashboard");
+  const [saveState, setSaveState] = useState("idle");
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const res = await storage.get();
+        if (res && res.value) {
+          const parsed = JSON.parse(res.value);
+          setData({ ...DEFAULT_DATA, ...parsed, settings: { ...DEFAULT_DATA.settings, ...(parsed.settings || {}) } });
+        }
+      } catch (e) {}
+      finally { setLoaded(true); }
+    })();
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("./service-worker.js").catch(() => {});
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!loaded) return;
+    setSaveState("saving");
+    const t = setTimeout(async () => {
+      try { await storage.set(JSON.stringify(data)); setSaveState("saved"); }
+      catch (e) { setSaveState("error"); }
+    }, 300);
+    return () => clearTimeout(t);
+  }, [data, loaded]);
+
+  const theme = useTheme(data.settings.theme);
+  const update = useCallback((fn) => setData((d) => fn(JSON.parse(JSON.stringify(d)))), []);
+
+  if (!loaded) {
+    return <div style={{ display: "flex", alignItems: "center", justifyContent: "center", height: "100vh", background: theme.bg, color: theme.text }}>Carregando seus dados…</div>;
+  }
+
+  const TABS = [
+    { id: "dashboard", label: "Início", icon: Wallet },
+    { id: "lancamentos", label: "Lançamentos", icon: ArrowUpRight },
+    { id: "parcelas", label: "Parcelas", icon: CreditCard },
+    { id: "recorrentes", label: "Contas Fixas", icon: Repeat },
+    { id: "categorias", label: "Categorias", icon: Tag },
+    { id: "metas", label: "Metas", icon: Target },
+    { id: "investimentos", label: "Investir", icon: TrendingUp },
+    { id: "agenda", label: "Agenda", icon: Check },
+    { id: "contas", label: "Contas", icon: CreditCard },
+    { id: "anotacoes", label: "Anotações", icon: Pencil },
+    { id: "estudos", label: "Estudos", icon: Search },
+    { id: "analise", label: "Análise", icon: Sparkles },
+    { id: "relatorios", label: "Relatórios", icon: LineChartIcon },
+    { id: "config", label: "Config", icon: Settings2 },
+  ];
+
+  return (
+    <div style={{ background: theme.bg, color: theme.text, minHeight: "100vh" }}>
+      <Header theme={theme} data={data} saveState={saveState} />
+      <TabBar tabs={TABS} tab={tab} setTab={setTab} theme={theme} />
+      <main style={{ maxWidth: 640, margin: "0 auto", padding: "16px 14px 100px" }}>
+        {tab === "dashboard" && <Evolucao data={data} update={update} theme={theme} />}
+        {tab === "dashboard" && <Dashboard data={data} theme={theme} />}
+        {tab === "lancamentos" && <Lancamentos data={data} update={update} theme={theme} />}
+        {tab === "parcelas" && <Parcelas data={data} update={update} theme={theme} />}
+        {tab === "recorrentes" && <Recorrentes data={data} update={update} theme={theme} />}
+        {tab === "categorias" && <Categorias data={data} update={update} theme={theme} />}
+        {tab === "metas" && <Metas data={data} update={update} theme={theme} />}
+        {tab === "metas" && <Aportes data={data} update={update} theme={theme} />}
+        {tab === "estudos" && <Estudos data={data} theme={theme} />}
+        {tab === "estudos" && <Cursos data={data} update={update} theme={theme} />}
+        {tab === "analise" && <Analise data={data} theme={theme} />}
+        {tab === "relatorios" && <Filtros data={data} theme={theme} />}
+        {tab === "config" && <Backup data={data} update={update} theme={theme} />}
+        {tab === "contas" && <Contas data={data} update={update} theme={theme} />}
+        {tab === "anotacoes" && <Anotacoes data={data} update={update} theme={theme} />}
+        {tab === "agenda" && <Agenda data={data} update={update} theme={theme} />}
+        {tab === "investimentos" && <Carteira data={data} update={update} theme={theme} />}
+        {tab === "relatorios" && <Relatorios data={data} theme={theme} />}
+        {tab === "config" && <Config data={data} update={update} theme={theme} />}
+      </main>
+    </div>
+  );
+}
+
+function Header({ theme, data, saveState }) {
+  const mk = nowMonthKey();
+  const { saldo } = useMonthTotals(data, mk);
+  return (
+    <div style={{ background: "#07211A", color: "#fff", padding: "14px 16px 16px" }}>
+      <div style={{ maxWidth: 640, margin: "0 auto" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
+          <span className="display-font" style={{ fontSize: 20, fontWeight: 600 }}>Finanças</span>
+          <span style={{ fontSize: 11, opacity: 0.75 }}>{saveState === "saving" ? "salvando…" : saveState === "error" ? "erro ao salvar" : "salvo"}</span>
+        </div>
+        <div style={{ marginTop: 10 }}>
+          <div style={{ fontSize: 12, opacity: 0.8 }}>Saldo disponível — {monthLabel(mk)}</div>
+          <div className="ledger-num" style={{ fontSize: 28, fontWeight: 700, lineHeight: 1.2 }}>{fmt(saldo)}</div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function TabBar({ tabs, tab, setTab, theme }) {
+  const [mais, setMais] = useState(false);
+  const principais = [...new Set([tabs[0], tabs[1], tabs.find((t) => t.id === "investimentos"), tabs.find((t) => t.id === "agenda")])].filter(Boolean);
+  const outras = tabs.filter((t) => !principais.includes(t));
+  useEffect(() => { document.body.style.paddingBottom = "calc(76px + env(safe-area-inset-bottom, 0px))"; }, []);
+  const botao = (key, Icon, label, active, onClick) => (
+    <button key={key} className="tab-chip" onClick={onClick} style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 3, padding: "8px 2px", borderRadius: 12, border: "none",
+      background: active ? theme.primary : "transparent", color: active ? "#fff" : theme.text, fontSize: 11, fontWeight: 600, minWidth: 0, overflow: "hidden" }}>
+      <Icon size={18} /> {label}
+    </button>
+  );
+  const ir = (id) => { setTab(id); setMais(false); window.scrollTo(0, 0); };
+  return (
+    <div style={{ position: "fixed", left: 0, right: 0, bottom: 0, zIndex: 15, background: theme.surface, borderTop: `1px solid ${theme.border}`, paddingBottom: "env(safe-area-inset-bottom, 0px)" }}>
+      {mais && <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 6, padding: 10, maxHeight: "55vh", overflowY: "auto", borderBottom: `1px solid ${theme.border}` }}>
+        {outras.map((t) => botao(t.id, t.icon, t.label, tab === t.id, () => ir(t.id)))}
+      </div>}
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(5, 1fr)", gap: 4, padding: 6 }}>
+        {principais.map((t) => botao(t.id, t.icon, t.label, !mais && tab === t.id, () => ir(t.id)))}
+        {botao("mais", Settings2, mais ? "Fechar" : "Mais", mais || outras.some((t) => t.id === tab), () => setMais(!mais))}
+      </div>
+    </div>
+  );
+}
+
+function useMonthTotals(data, mk) {
+  return useMemo(() => computeMonthTotals(data, mk), [data, mk]);
+}
+function computeMonthTotals(data, mk) {
+  const expenses = data.expenses.filter((e) => monthKeyOf(e.data) === mk);
+  const incomes = data.incomes.filter((i) => monthKeyOf(i.data) === mk);
+  const parcelasDue = [];
+  data.purchases.forEach((p) => p.parcelas.forEach((pc) => { if (monthKeyOf(pc.vencimento) === mk) parcelasDue.push({ ...pc, purchase: p }); }));
+  const recorrentesAtivas = data.recurring.filter((r) => !r.pausada);
+  const totalExpenses = expenses.reduce((s, e) => s + Number(e.valor), 0);
+  const totalParcelas = parcelasDue.reduce((s, p) => s + Number(p.valor), 0);
+  const totalRecorrentes = recorrentesAtivas.reduce((s, r) => s + Number(r.valor), 0);
+  const totalIncome = incomes.reduce((s, i) => s + Number(i.valor), 0);
+  const totalCommitted = totalExpenses + totalParcelas + totalRecorrentes;
+  const saldo = totalIncome - totalCommitted;
+  const byCategory = {};
+  expenses.forEach((e) => { byCategory[e.categoriaId] = (byCategory[e.categoriaId] || 0) + Number(e.valor); });
+  parcelasDue.forEach((p) => { byCategory[p.purchase.categoriaId] = (byCategory[p.purchase.categoriaId] || 0) + Number(p.valor); });
+  recorrentesAtivas.forEach((r) => { byCategory[r.categoriaId] = (byCategory[r.categoriaId] || 0) + Number(r.valor); });
+  return { expenses, incomes, parcelasDue, recorrentesAtivas, totalExpenses, totalParcelas, totalRecorrentes, totalIncome, totalCommitted, saldo, byCategory };
+}
+
+function generateInsights(data, mk) {
+  const thisM = computeMonthTotals(data, mk);
+  const lastMk = addMonths(mk, -1);
+  const lastM = computeMonthTotals(data, lastMk);
+  const insights = [];
+  if (lastM.totalCommitted > 0) {
+    const diff = ((thisM.totalCommitted - lastM.totalCommitted) / lastM.totalCommitted) * 100;
+    if (Math.abs(diff) >= 3) insights.push({ type: diff > 0 ? "warning" : "success",
+      text: diff > 0 ? `Seus gastos totais estão ${diff.toFixed(0)}% maiores que no mês passado.` : `Seus gastos totais caíram ${Math.abs(diff).toFixed(0)}% em relação ao mês passado.` });
+  }
+  Object.entries(thisM.byCategory).forEach(([cid, val]) => {
+    const cat = data.categories.find((c) => c.id === cid); if (!cat) return;
+    const prev = lastM.byCategory[cid] || 0;
+    if (prev > 0) { const diff = ((val - prev) / prev) * 100; if (diff >= 15) insights.push({ type: "warning", text: `Você gastou ${diff.toFixed(0)}% a mais com ${cat.nome} neste mês.` }); }
+    if (cat.orcamento > 0) {
+      const pct = (val / cat.orcamento) * 100;
+      if (pct >= 100) insights.push({ type: "danger", text: `Orçamento de ${cat.nome} estourado: ${fmtPct(pct)} usado.` });
+      else if (pct >= 90) insights.push({ type: "warning", text: `Você já usou ${fmtPct(pct)} do orçamento de ${cat.nome}.` });
+    }
+  });
+  if (thisM.totalIncome > 0) {
+    const share = (thisM.totalParcelas / thisM.totalIncome) * 100;
+    if (share > 0) insights.push({ type: share >= 30 ? "warning" : "info", text: `Suas parcelas representam ${fmtPct(share)} da sua renda deste mês.` });
+  }
+  const dim = daysInMonth(mk);
+  const dayNow = mk === nowMonthKey() ? dayOfMonthNow() : dim;
+  const avgDaily = thisM.totalExpenses / Math.max(dayNow, 1);
+  if (avgDaily > 0 && mk === nowMonthKey()) {
+    const projected = avgDaily * dim + thisM.totalParcelas + thisM.totalRecorrentes;
+    if (projected > thisM.totalIncome && thisM.totalIncome > 0) insights.push({ type: "danger", text: `Se continuar nesse ritmo, você pode terminar o mês com saldo negativo de ${fmt(projected - thisM.totalIncome)}.` });
+    const savePerDay = avgDaily * 0.1;
+    if (savePerDay > 1) insights.push({ type: "info", text: `Reduzindo ${fmt(savePerDay)} por dia, você economizaria cerca de ${fmt(savePerDay * dim)} no mês.` });
+  }
+  if (thisM.saldo > 0 && lastM.saldo > 0 && mk === nowMonthKey()) insights.push({ type: "success", text: `Você está economizando este mês: saldo positivo de ${fmt(thisM.saldo)}.` });
+  return insights.slice(0, 6);
+}
+
+function Card({ theme, children, style }) { return <div style={{ background: theme.surface, border: `1px solid ${theme.border}`, borderRadius: 16, padding: 16, marginBottom: 14, ...style }}>{children}</div>; }
+function StatMini({ theme, label, value, icon: Icon, tone }) {
+  const color = tone === "danger" ? theme.danger : tone === "accent" ? theme.accent : theme.primary;
+  return (
+    <div style={{ background: theme.surface, border: `1px solid ${theme.border}`, borderRadius: 14, padding: 12, flex: "1 1 45%", minWidth: 140 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 6, color: theme.textMuted, fontSize: 11.5, marginBottom: 6 }}><Icon size={13} color={color} /> {label}</div>
+      <div className="ledger-num" style={{ fontSize: 17, fontWeight: 700 }}>{value}</div>
+    </div>
+  );
+}
+function SectionTitle({ theme, children, action }) {
+  return <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", margin: "18px 2px 8px" }}>
+    <h3 className="display-font" style={{ fontSize: 16, fontWeight: 600, margin: 0 }}>{children}</h3>{action}</div>;
+}
+function Empty({ theme, text }) { return <div style={{ color: theme.textMuted, fontSize: 13, padding: "18px 4px", textAlign: "center" }}>{text}</div>; }
+function IconBtn({ onClick, icon: Icon, theme, tone }) { return <button onClick={onClick} style={{ border: "none", background: "transparent", padding: 6, borderRadius: 8, color: tone === "danger" ? theme.danger : theme.textMuted }}><Icon size={16} /></button>; }
+function Field({ label, children }) { return <label style={{ display: "block", marginBottom: 10, fontSize: 12.5 }}><div style={{ marginBottom: 4, opacity: 0.75 }}>{label}</div>{children}</label>; }
+function inputStyle(theme) { return { width: "100%", padding: "9px 10px", borderRadius: 10, border: `1px solid ${theme.border}`, background: theme.bg, color: theme.text, fontSize: 13.5 }; }
+function Modal({ theme, title, onClose, children }) {
+  return (
+    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.45)", zIndex: 50, display: "flex", alignItems: "flex-end", justifyContent: "center" }} onClick={onClose}>
+      <div onClick={(e) => e.stopPropagation()} style={{ background: theme.surface, width: "100%", maxWidth: 640, maxHeight: "88vh", overflowY: "auto", borderRadius: "18px 18px 0 0", padding: 18 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+          <h3 className="display-font" style={{ margin: 0, fontSize: 17 }}>{title}</h3>
+          <button onClick={onClose} style={{ border: "none", background: theme.surfaceAlt, borderRadius: 8, padding: 6 }}><X size={16} color={theme.text} /></button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+function PrimaryBtn({ theme, children, onClick, full, type = "button" }) {
+  return <button type={type} onClick={onClick} style={{ background: theme.primary, color: "#fff", border: "none", borderRadius: 12, padding: "10px 16px", fontSize: 14, fontWeight: 600, width: full ? "100%" : "auto", display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 6 }}>{children}</button>;
+}
+function CategoryDot({ cor }) { return <span style={{ width: 9, height: 9, borderRadius: 5, background: cor, display: "inline-block" }} />; }
+
+function Dashboard({ data, theme }) {
+  const mk = nowMonthKey();
+  const totals = useMonthTotals(data, mk);
+  const insights = useMemo(() => generateInsights(data, mk), [data, mk]);
+  const pieData = Object.entries(totals.byCategory).map(([cid, val]) => {
+    const cat = data.categories.find((c) => c.id === cid);
+    return { name: cat ? cat.nome : "Outros", value: val, color: cat ? cat.cor : "#999" };
+  }).sort((a, b) => b.value - a.value);
+  const last6 = Array.from({ length: 6 }, (_, i) => addMonths(mk, i - 5));
+  const barData = last6.map((m) => { const t = computeMonthTotals(data, m); return { mes: monthLabel(m), Receitas: t.totalIncome, Despesas: t.totalCommitted }; });
+  const upcoming = [];
+  data.purchases.forEach((p) => p.parcelas.forEach((pc) => {
+    if (!pc.paga) { const d = new Date(pc.vencimento); const diff = (d - new Date(todayISO())) / 86400000; if (diff >= 0 && diff <= 10) upcoming.push({ nome: `${p.nome} (${pc.n}/${p.qtdParcelas})`, data: pc.vencimento, valor: pc.valor }); }
+  }));
+  data.recurring.filter((r) => !r.pausada).forEach((r) => upcoming.push({ nome: r.nome, data: `${mk}-${String(r.diaVencimento).padStart(2, "0")}`, valor: r.valor }));
+  upcoming.sort((a, b) => a.data.localeCompare(b.data));
+  const budgetTotal = data.categories.reduce((s, c) => s + Number(c.orcamento || 0), 0);
+  const usedPct = budgetTotal > 0 ? (totals.totalCommitted / budgetTotal) * 100 : null;
+
+  return (
+    <div>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
+        <StatMini theme={theme} label="Receitas do mês" value={fmt(totals.totalIncome)} icon={ArrowUpRight} />
+        <StatMini theme={theme} label="Despesas do mês" value={fmt(totals.totalCommitted)} icon={ArrowDownRight} tone="danger" />
+        <StatMini theme={theme} label="Comprometido c/ parcelas" value={fmt(totals.totalParcelas)} icon={CreditCard} />
+        <StatMini theme={theme} label="Contas fixas ativas" value={fmt(totals.totalRecorrentes)} icon={Repeat} />
+      </div>
+      {usedPct !== null && (
+        <Card theme={theme} style={{ marginTop: 14 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12.5, marginBottom: 6 }}><span>Orçamento do mês usado</span><span style={{ fontWeight: 700 }}>{fmtPct(usedPct)}</span></div>
+          <div style={{ height: 8, background: theme.surfaceAlt, borderRadius: 6, overflow: "hidden" }}>
+            <div style={{ height: "100%", width: `${Math.min(usedPct, 100)}%`, background: usedPct >= 100 ? theme.danger : usedPct >= 80 ? theme.accent : theme.primary }} />
+          </div>
+          <div style={{ fontSize: 11.5, color: theme.textMuted, marginTop: 6 }}>{usedPct < 100 ? `Ainda pode gastar ${fmt(budgetTotal - totals.totalCommitted)} dentro do orçamento.` : `Orçamento total ultrapassado em ${fmt(totals.totalCommitted - budgetTotal)}.`}</div>
+        </Card>
+      )}
+      <SectionTitle theme={theme}><Sparkles size={15} style={{ verticalAlign: -2, marginRight: 4 }} />Insights</SectionTitle>
+      <Card theme={theme}>
+        {insights.length === 0 ? <Empty theme={theme} text="Registre gastos e receitas para receber insights automáticos." /> :
+          insights.map((ins, i) => (
+            <div key={i} style={{ display: "flex", gap: 8, padding: "8px 0", borderTop: i > 0 ? `1px dashed ${theme.border}` : "none", fontSize: 13, color: ins.type === "danger" ? theme.danger : theme.text }}>
+              <span style={{ marginTop: 2 }}>{ins.type === "danger" || ins.type === "warning" ? <AlertTriangle size={14} color={ins.type === "danger" ? theme.danger : theme.accent} /> : <Sparkles size={14} color={theme.primary} />}</span>
+              <span>{ins.text}</span>
+            </div>
+          ))}
+      </Card>
+      <SectionTitle theme={theme}><PieChartIcon size={15} style={{ verticalAlign: -2, marginRight: 4 }} />Gastos por categoria</SectionTitle>
+      <Card theme={theme}>
+        {pieData.length === 0 ? <Empty theme={theme} text="Nenhum gasto registrado neste mês ainda." /> : (
+          <ResponsiveContainer width="100%" height={220}>
+            <PieChart><Pie data={pieData} dataKey="value" nameKey="name" innerRadius={45} outerRadius={80} paddingAngle={2}>{pieData.map((e, i) => <Cell key={i} fill={e.color} />)}</Pie>
+              <Tooltip formatter={(v) => fmt(v)} /><Legend wrapperStyle={{ fontSize: 11 }} /></PieChart>
+          </ResponsiveContainer>
+        )}
+      </Card>
+      <SectionTitle theme={theme}><LineChartIcon size={15} style={{ verticalAlign: -2, marginRight: 4 }} />Receitas x Despesas (6 meses)</SectionTitle>
+      <Card theme={theme}>
+        <ResponsiveContainer width="100%" height={200}>
+          <BarChart data={barData}><CartesianGrid strokeDasharray="3 3" stroke={theme.border} /><XAxis dataKey="mes" tick={{ fontSize: 11 }} /><YAxis tick={{ fontSize: 10 }} width={40} />
+            <Tooltip formatter={(v) => fmt(v)} /><Legend wrapperStyle={{ fontSize: 11 }} />
+            <Bar dataKey="Receitas" fill={theme.primary} radius={[4, 4, 0, 0]} /><Bar dataKey="Despesas" fill={theme.danger} radius={[4, 4, 0, 0]} /></BarChart>
+        </ResponsiveContainer>
+      </Card>
+      <SectionTitle theme={theme}>Contas próximas (10 dias)</SectionTitle>
+      <Card theme={theme}>
+        {upcoming.length === 0 ? <Empty theme={theme} text="Nada vencendo nos próximos 10 dias." /> :
+          upcoming.slice(0, 6).map((u, i) => (
+            <div key={i} style={{ display: "flex", justifyContent: "space-between", padding: "7px 0", borderTop: i > 0 ? `1px dashed ${theme.border}` : "none", fontSize: 13 }}>
+              <span>{u.nome} <span style={{ color: theme.textMuted, fontSize: 11.5 }}>· {u.data.split("-").reverse().join("/")}</span></span>
+              <span className="ledger-num" style={{ fontWeight: 600 }}>{fmt(u.valor)}</span>
+            </div>
+          ))}
+      </Card>
+    </div>
+  );
+}
+
+function Lancamentos({ data, update, theme }) {
+  const [modal, setModal] = useState(null);
+  const [search, setSearch] = useState("");
+  const [filterType, setFilterType] = useState("all");
+  const items = useMemo(() => {
+    const exp = data.expenses.map((e) => ({ ...e, kind: "expense" }));
+    const inc = data.incomes.map((i) => ({ ...i, kind: "income" }));
+    let all = [...exp, ...inc].sort((a, b) => b.data.localeCompare(a.data));
+    if (filterType !== "all") all = all.filter((x) => x.kind === filterType);
+    if (search.trim()) { const q = search.toLowerCase(); all = all.filter((x) => (x.descricao || "").toLowerCase().includes(q)); }
+    return all;
+  }, [data, search, filterType]);
+  const catName = (id) => data.categories.find((c) => c.id === id)?.nome || "—";
+  const catColor = (id) => data.categories.find((c) => c.id === id)?.cor || "#999";
+  const removeExpense = (id) => update((d) => { d.expenses = d.expenses.filter((e) => e.id !== id); return d; });
+  const removeIncome = (id) => update((d) => { d.incomes = d.incomes.filter((i) => i.id !== id); return d; });
+  return (
+    <div>
+      <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
+        <div style={{ flex: 1, position: "relative" }}>
+          <Search size={14} style={{ position: "absolute", left: 10, top: 10, color: theme.textMuted }} />
+          <input placeholder="Buscar por descrição…" value={search} onChange={(e) => setSearch(e.target.value)} style={{ ...inputStyle(theme), paddingLeft: 30 }} />
+        </div>
+        <select value={filterType} onChange={(e) => setFilterType(e.target.value)} style={{ ...inputStyle(theme), width: 110 }}>
+          <option value="all">Tudo</option><option value="expense">Gastos</option><option value="income">Receitas</option>
+        </select>
+      </div>
+      <div style={{ display: "flex", gap: 8, marginBottom: 14 }}>
+        <PrimaryBtn theme={theme} full onClick={() => setModal("expense")}><Plus size={15} />Gasto</PrimaryBtn>
+        <button onClick={() => setModal("income")} style={{ flex: 1, border: `1px solid ${theme.primary}`, background: "transparent", color: theme.primary, borderRadius: 12, fontWeight: 600, fontSize: 14, display: "flex", alignItems: "center", justifyContent: "center", gap: 6 }}><Plus size={15} />Receita</button>
+      </div>
+      <Card theme={theme}>
+        {items.length === 0 ? <Empty theme={theme} text="Nenhum lançamento encontrado." /> :
+          items.map((it, i) => (
+            <div key={it.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "9px 0", borderTop: i > 0 ? `1px dashed ${theme.border}` : "none" }}>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: 13.5, fontWeight: 600, display: "flex", alignItems: "center", gap: 6 }}>
+                  {it.kind === "expense" && <CategoryDot cor={catColor(it.categoriaId)} />}{it.descricao || (it.kind === "income" ? "Receita" : "Gasto")}
+                </div>
+                <div style={{ fontSize: 11, color: theme.textMuted }}>{it.data.split("-").reverse().join("/")} {it.kind === "expense" ? `· ${catName(it.categoriaId)}` : `· ${it.categoria || "Receita"}`}</div>
+              </div>
+              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                <span className="ledger-num" style={{ fontWeight: 700, color: it.kind === "income" ? theme.primary : theme.danger, fontSize: 13.5 }}>{it.kind === "income" ? "+" : "-"}{fmt(it.valor)}</span>
+                <IconBtn theme={theme} icon={Trash2} tone="danger" onClick={() => it.kind === "expense" ? removeExpense(it.id) : removeIncome(it.id)} />
+              </div>
+            </div>
+          ))}
+      </Card>
+      {modal === "expense" && <ExpenseForm theme={theme} data={data} onClose={() => setModal(null)} onSave={(exp) => { update((d) => { d.expenses.push(exp); return d; }); setModal(null); }} />}
+      {modal === "income" && <IncomeForm theme={theme} onClose={() => setModal(null)} onSave={(inc) => { update((d) => { d.incomes.push(inc); return d; }); setModal(null); }} />}
+    </div>
+  );
+}
+
+function ExpenseForm({ theme, data, onClose, onSave }) {
+  const [form, setForm] = useState({ valor: "", categoriaId: data.categories[0]?.id || "", descricao: "", formaPagamento: "Débito", data: todayISO(), hora: "", local: "", obs: "" });
+  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  return (
+    <Modal theme={theme} title="Novo gasto" onClose={onClose}>
+      <Field label="Valor (R$)"><input type="number" step="0.01" value={form.valor} onChange={set("valor")} style={inputStyle(theme)} placeholder="0,00" /></Field>
+      <Field label="Categoria"><select value={form.categoriaId} onChange={set("categoriaId")} style={inputStyle(theme)}>{data.categories.map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}</select></Field>
+      <Field label="Descrição"><input value={form.descricao} onChange={set("descricao")} style={inputStyle(theme)} placeholder="Ex: Almoço" /></Field>
+      <div style={{ display: "flex", gap: 10 }}>
+        <div style={{ flex: 1 }}><Field label="Data"><input type="date" value={form.data} onChange={set("data")} style={inputStyle(theme)} /></Field></div>
+        <div style={{ flex: 1 }}><Field label="Hora"><input type="time" value={form.hora} onChange={set("hora")} style={inputStyle(theme)} /></Field></div>
+      </div>
+      <Field label="Conta"><select value={form.contaId || ""} onChange={set("contaId")} style={inputStyle(theme)}><option value="">Nenhuma</option>{data.contas.map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}</select></Field>
+      <Field label="Forma de pagamento"><select value={form.formaPagamento} onChange={set("formaPagamento")} style={inputStyle(theme)}>{["Dinheiro","Débito","Crédito","Pix","Transferência"].map((f) => <option key={f}>{f}</option>)}</select></Field>
+      <Field label="Local (opcional)"><input value={form.local} onChange={set("local")} style={inputStyle(theme)} /></Field>
+      <Field label="Observações (opcional)"><textarea rows={2} value={form.obs} onChange={set("obs")} style={inputStyle(theme)} /></Field>
+      <PrimaryBtn theme={theme} full onClick={() => { if (!form.valor) return; onSave({ id: uid(), ...form, valor: Number(form.valor) }); }}>Salvar gasto</PrimaryBtn>
+    </Modal>
+  );
+}
+
+function IncomeForm({ theme, onClose, onSave }) {
+  const tipos = ["Salário","Freelance","13º salário","Bônus","Venda","Dividendos","Rendimentos","Cashback","Outros"];
+  const [form, setForm] = useState({ valor: "", data: todayISO(), descricao: "", categoria: tipos[0], conta: "" });
+  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  return (
+    <Modal theme={theme} title="Nova receita" onClose={onClose}>
+      <Field label="Valor (R$)"><input type="number" step="0.01" value={form.valor} onChange={set("valor")} style={inputStyle(theme)} /></Field>
+      <Field label="Tipo"><select value={form.categoria} onChange={set("categoria")} style={inputStyle(theme)}>{tipos.map((t) => <option key={t}>{t}</option>)}</select></Field>
+      <Field label="Descrição"><input value={form.descricao} onChange={set("descricao")} style={inputStyle(theme)} /></Field>
+      <Field label="Data"><input type="date" value={form.data} onChange={set("data")} style={inputStyle(theme)} /></Field>
+      <Field label="Conta (opcional)"><input value={form.conta} onChange={set("conta")} style={inputStyle(theme)} placeholder="Ex: Nubank" /></Field>
+      <PrimaryBtn theme={theme} full onClick={() => { if (!form.valor) return; onSave({ id: uid(), ...form, valor: Number(form.valor) }); }}>Salvar receita</PrimaryBtn>
+    </Modal>
+  );
+}
+
+function Parcelas({ data, update, theme }) {
+  const [modal, setModal] = useState(false);
+  const togglePaga = (purchaseId, n) => update((d) => { const p = d.purchases.find((x) => x.id === purchaseId); const pc = p.parcelas.find((x) => x.n === n); pc.paga = !pc.paga; return d; });
+  const remove = (id) => update((d) => { d.purchases = d.purchases.filter((p) => p.id !== id); return d; });
+  return (
+    <div>
+      <PrimaryBtn theme={theme} full onClick={() => setModal(true)}><Plus size={15} />Nova compra parcelada</PrimaryBtn>
+      <div style={{ marginTop: 14 }}>
+        {data.purchases.length === 0 && <Card theme={theme}><Empty theme={theme} text="Nenhuma compra parcelada cadastrada." /></Card>}
+        {data.purchases.map((p) => {
+          const pagas = p.parcelas.filter((x) => x.paga).length;
+          const restante = p.parcelas.filter((x) => !x.paga).reduce((s, x) => s + Number(x.valor), 0);
+          const last = p.parcelas[p.parcelas.length - 1];
+          return (
+            <Card key={p.id} theme={theme}>
+              <div style={{ display: "flex", justifyContent: "space-between" }}>
+                <div><div style={{ fontWeight: 700, fontSize: 14 }}>{p.nome}</div><div style={{ fontSize: 11.5, color: theme.textMuted }}>{fmt(p.valorTotal)} em {p.qtdParcelas}x de {fmt(p.valorParcela)}</div></div>
+                <IconBtn theme={theme} icon={Trash2} tone="danger" onClick={() => remove(p.id)} />
+              </div>
+              <div style={{ display: "flex", gap: 14, fontSize: 12, marginTop: 8, color: theme.textMuted }}>
+                <span>Pagas: <b style={{ color: theme.text }}>{pagas}/{p.qtdParcelas}</b></span>
+                <span>Restante: <b style={{ color: theme.text }}>{fmt(restante)}</b></span>
+                <span>Final: <b style={{ color: theme.text }}>{last.vencimento.split("-").reverse().join("/")}</b></span>
+              </div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 10 }}>
+                {p.parcelas.map((pc) => (
+                  <button key={pc.n} onClick={() => togglePaga(p.id, pc.n)} title={pc.vencimento} style={{ fontSize: 11, padding: "5px 8px", borderRadius: 8, border: `1px solid ${pc.paga ? theme.primary : theme.border}`, background: pc.paga ? theme.primarySoft : "transparent", color: pc.paga ? theme.primary : theme.textMuted, display: "flex", alignItems: "center", gap: 4 }}>{pc.paga && <Check size={11} />} #{pc.n}</button>
+                ))}
+              </div>
+            </Card>
+          );
+        })}
+      </div>
+      {modal && <PurchaseForm theme={theme} data={data} onClose={() => setModal(false)} onSave={(purchase) => { update((d) => { d.purchases.push(purchase); return d; }); setModal(false); }} />}
+    </div>
+  );
+}
+
+function PurchaseForm({ theme, data, onClose, onSave }) {
+  const [form, setForm] = useState({ nome: "", valorTotal: "", qtdParcelas: 2, primeiroVencimento: todayISO(), formaPagamento: "Crédito", categoriaId: data.categories[0]?.id || "" });
+  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  const valorParcela = form.valorTotal && form.qtdParcelas ? Number(form.valorTotal) / Number(form.qtdParcelas) : 0;
+  return (
+    <Modal theme={theme} title="Nova compra parcelada" onClose={onClose}>
+      <Field label="Nome da compra"><input value={form.nome} onChange={set("nome")} style={inputStyle(theme)} placeholder="Ex: Notebook" /></Field>
+      <div style={{ display: "flex", gap: 10 }}>
+        <div style={{ flex: 1 }}><Field label="Valor total (R$)"><input type="number" step="0.01" value={form.valorTotal} onChange={set("valorTotal")} style={inputStyle(theme)} /></Field></div>
+        <div style={{ flex: 1 }}><Field label="Nº de parcelas"><input type="number" min="1" value={form.qtdParcelas} onChange={set("qtdParcelas")} style={inputStyle(theme)} /></Field></div>
+      </div>
+      <div style={{ fontSize: 12, color: theme.textMuted, marginBottom: 10 }}>Valor por parcela: <b style={{ color: theme.text }}>{fmt(valorParcela)}</b></div>
+      <Field label="Primeiro vencimento"><input type="date" value={form.primeiroVencimento} onChange={set("primeiroVencimento")} style={inputStyle(theme)} /></Field>
+      <Field label="Categoria"><select value={form.categoriaId} onChange={set("categoriaId")} style={inputStyle(theme)}>{data.categories.map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}</select></Field>
+      <Field label="Forma de pagamento"><select value={form.formaPagamento} onChange={set("formaPagamento")} style={inputStyle(theme)}>{["Crédito","Boleto","Financiamento","Outro"].map((f) => <option key={f}>{f}</option>)}</select></Field>
+      <PrimaryBtn theme={theme} full onClick={() => {
+        if (!form.nome || !form.valorTotal || !form.qtdParcelas) return;
+        const n = Number(form.qtdParcelas); const vp = Number(form.valorTotal) / n;
+        const parcelas = Array.from({ length: n }, (_, i) => ({ n: i + 1, valor: Number(vp.toFixed(2)), vencimento: addMonthsToDate(form.primeiroVencimento, i), paga: false }));
+        onSave({ id: uid(), nome: form.nome, valorTotal: Number(form.valorTotal), qtdParcelas: n, valorParcela: Number(vp.toFixed(2)), formaPagamento: form.formaPagamento, categoriaId: form.categoriaId, parcelas });
+      }}>Salvar compra</PrimaryBtn>
+    </Modal>
+  );
+}
+
+function Recorrentes({ data, update, theme }) {
+  const [modal, setModal] = useState(false);
+  const togglePause = (id) => update((d) => { const r = d.recurring.find((x) => x.id === id); r.pausada = !r.pausada; return d; });
+  const remove = (id) => update((d) => { d.recurring = d.recurring.filter((r) => r.id !== id); return d; });
+  const duplicate = (id) => update((d) => { const r = d.recurring.find((x) => x.id === id); d.recurring.push({ ...r, id: uid(), nome: r.nome + " (cópia)" }); return d; });
+  const catName = (cid) => data.categories.find((c) => c.id === cid)?.nome || "—";
+  return (
+    <div>
+      <PrimaryBtn theme={theme} full onClick={() => setModal(true)}><Plus size={15} />Nova conta fixa</PrimaryBtn>
+      <div style={{ marginTop: 14 }}>
+        {data.recurring.length === 0 && <Card theme={theme}><Empty theme={theme} text="Nenhuma conta fixa cadastrada." /></Card>}
+        {data.recurring.map((r) => (
+          <Card key={r.id} theme={theme} style={{ opacity: r.pausada ? 0.55 : 1 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div><div style={{ fontWeight: 700, fontSize: 14 }}>{r.nome} {r.pausada && <span style={{ fontSize: 10.5, color: theme.textMuted }}>(pausada)</span>}</div><div style={{ fontSize: 11.5, color: theme.textMuted }}>{catName(r.categoriaId)} · vence dia {r.diaVencimento}</div></div>
+              <span className="ledger-num" style={{ fontWeight: 700 }}>{fmt(r.valor)}</span>
+            </div>
+            <div style={{ display: "flex", gap: 4, marginTop: 8 }}>
+              <IconBtn theme={theme} icon={r.pausada ? Play : Pause} onClick={() => togglePause(r.id)} />
+              <IconBtn theme={theme} icon={Repeat} onClick={() => duplicate(r.id)} />
+              <IconBtn theme={theme} icon={Trash2} tone="danger" onClick={() => remove(r.id)} />
+            </div>
+          </Card>
+        ))}
+      </div>
+      {modal && <RecurringForm theme={theme} data={data} onClose={() => setModal(false)} onSave={(r) => { update((d) => { d.recurring.push(r); return d; }); setModal(false); }} />}
+    </div>
+  );
+}
+
+function RecurringForm({ theme, data, onClose, onSave }) {
+  const [form, setForm] = useState({ nome: "", valor: "", categoriaId: data.categories[0]?.id || "", diaVencimento: 5 });
+  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  return (
+    <Modal theme={theme} title="Nova conta fixa" onClose={onClose}>
+      <Field label="Nome"><input value={form.nome} onChange={set("nome")} style={inputStyle(theme)} placeholder="Ex: Netflix" /></Field>
+      <Field label="Valor (R$)"><input type="number" step="0.01" value={form.valor} onChange={set("valor")} style={inputStyle(theme)} /></Field>
+      <Field label="Categoria"><select value={form.categoriaId} onChange={set("categoriaId")} style={inputStyle(theme)}>{data.categories.map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}</select></Field>
+      <Field label="Dia do vencimento"><input type="number" min="1" max="31" value={form.diaVencimento} onChange={set("diaVencimento")} style={inputStyle(theme)} /></Field>
+      <PrimaryBtn theme={theme} full onClick={() => { if (!form.nome || !form.valor) return; onSave({ id: uid(), ...form, valor: Number(form.valor), diaVencimento: Number(form.diaVencimento), pausada: false }); }}>Salvar conta</PrimaryBtn>
+    </Modal>
+  );
+}
+
+function Categorias({ data, update, theme }) {
+  const [modal, setModal] = useState(false);
+  const mk = nowMonthKey();
+  const totals = useMonthTotals(data, mk);
+  const remove = (id) => update((d) => { d.categories = d.categories.filter((c) => c.id !== id); return d; });
+  return (
+    <div>
+      <PrimaryBtn theme={theme} full onClick={() => setModal(true)}><Plus size={15} />Nova categoria</PrimaryBtn>
+      <div style={{ marginTop: 14 }}>
+        {data.categories.map((c) => {
+          const gasto = totals.byCategory[c.id] || 0;
+          const pct = c.orcamento > 0 ? (gasto / c.orcamento) * 100 : null;
+          return (
+            <Card key={c.id} theme={theme}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}><CategoryDot cor={c.cor} /><span style={{ fontWeight: 700, fontSize: 14 }}>{c.nome}</span></div>
+                <IconBtn theme={theme} icon={Trash2} tone="danger" onClick={() => remove(c.id)} />
+              </div>
+              <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, marginTop: 8, color: theme.textMuted }}>
+                <span>Gasto: <b style={{ color: theme.text }}>{fmt(gasto)}</b></span>
+                <span>Orçamento:<input type="number" value={c.orcamento} onChange={(e) => update((d) => { d.categories.find((x) => x.id === c.id).orcamento = Number(e.target.value) || 0; return d; })} style={{ width: 80, marginLeft: 6, padding: "3px 6px", borderRadius: 6, border: `1px solid ${theme.border}`, background: theme.bg, color: theme.text }} /></span>
+              </div>
+              {pct !== null && <div style={{ height: 6, background: theme.surfaceAlt, borderRadius: 4, overflow: "hidden", marginTop: 8 }}><div style={{ height: "100%", width: `${Math.min(pct, 100)}%`, background: pct >= 100 ? theme.danger : pct >= 90 ? theme.accent : c.cor }} /></div>}
+            </Card>
+          );
+        })}
+      </div>
+      {modal && <CategoryForm theme={theme} onClose={() => setModal(false)} onSave={(c) => { update((d) => { d.categories.push(c); return d; }); setModal(false); }} />}
+    </div>
+  );
+}
+
+function CategoryForm({ theme, onClose, onSave }) {
+  const [form, setForm] = useState({ nome: "", cor: PALETTE[Math.floor(Math.random() * PALETTE.length)], orcamento: "" });
+  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  return (
+    <Modal theme={theme} title="Nova categoria" onClose={onClose}>
+      <Field label="Nome"><input value={form.nome} onChange={set("nome")} style={inputStyle(theme)} /></Field>
+      <Field label="Cor"><input type="color" value={form.cor} onChange={set("cor")} style={{ ...inputStyle(theme), padding: 3, height: 38 }} /></Field>
+      <Field label="Orçamento mensal (R$)"><input type="number" value={form.orcamento} onChange={set("orcamento")} style={inputStyle(theme)} /></Field>
+      <PrimaryBtn theme={theme} full onClick={() => { if (!form.nome) return; onSave({ id: uid(), nome: form.nome, cor: form.cor, orcamento: Number(form.orcamento) || 0 }); }}>Salvar categoria</PrimaryBtn>
+    </Modal>
+  );
+}
+
+function Metas({ data, update, theme }) {
+  const [modal, setModal] = useState(false);
+  const remove = (id) => update((d) => { d.goals = d.goals.filter((g) => g.id !== id); return d; });
+  const addValor = (id, delta) => update((d) => { const g = d.goals.find((x) => x.id === id); g.valorAtual = Math.max(0, Number(g.valorAtual) + delta); return d; });
+  return (
+    <div>
+      <PrimaryBtn theme={theme} full onClick={() => setModal(true)}><Plus size={15} />Nova meta</PrimaryBtn>
+      <div style={{ marginTop: 14 }}>
+        {data.goals.length === 0 && <Card theme={theme}><Empty theme={theme} text="Crie sua primeira meta financeira." /></Card>}
+        {data.goals.map((g) => {
+          const pct = g.valorDesejado > 0 ? (g.valorAtual / g.valorDesejado) * 100 : 0;
+          const hoje = new Date(); const prazo = new Date(g.prazo);
+          const mesesRestantes = Math.max(1, Math.round((prazo - hoje) / (30 * 86400000)));
+          const faltante = Math.max(0, g.valorDesejado - g.valorAtual);
+          const porMes = faltante / mesesRestantes;
+          return (
+            <Card key={g.id} theme={theme}>
+              <div style={{ display: "flex", justifyContent: "space-between" }}><div style={{ fontWeight: 700, fontSize: 14 }}>{g.nome}</div><IconBtn theme={theme} icon={Trash2} tone="danger" onClick={() => remove(g.id)} /></div>
+              <div style={{ fontSize: 12, color: theme.textMuted, margin: "4px 0 8px" }}>{fmt(g.valorAtual)} de {fmt(g.valorDesejado)} · prazo {g.prazo.split("-").reverse().join("/")}</div>
+              <div style={{ height: 8, background: theme.surfaceAlt, borderRadius: 6, overflow: "hidden" }}><div style={{ height: "100%", width: `${Math.min(pct, 100)}%`, background: theme.primary }} /></div>
+              <div style={{ display: "flex", justifyContent: "space-between", marginTop: 8, fontSize: 11.5, color: theme.textMuted }}><span>{fmtPct(pct)} concluído</span><span>Economizar {fmt(porMes)}/mês</span></div>
+              <div style={{ display: "flex", gap: 6, marginTop: 10 }}>
+                <button onClick={() => addValor(g.id, 50)} style={{ fontSize: 11.5, padding: "5px 10px", borderRadius: 8, border: `1px solid ${theme.border}`, background: "transparent", color: theme.text }}>+R$50</button>
+                <button onClick={() => addValor(g.id, 200)} style={{ fontSize: 11.5, padding: "5px 10px", borderRadius: 8, border: `1px solid ${theme.border}`, background: "transparent", color: theme.text }}>+R$200</button>
+              </div>
+            </Card>
+          );
+        })}
+      </div>
+      {modal && <GoalForm theme={theme} onClose={() => setModal(false)} onSave={(g) => { update((d) => { d.goals.push(g); return d; }); setModal(false); }} />}
+    </div>
+  );
+}
+
+function GoalForm({ theme, onClose, onSave }) {
+  const [form, setForm] = useState({ nome: "", valorDesejado: "", valorAtual: "0", prazo: addMonthsToDate(todayISO(), 6) });
+  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  return (
+    <Modal theme={theme} title="Nova meta" onClose={onClose}>
+      <Field label="Nome da meta"><input value={form.nome} onChange={set("nome")} style={inputStyle(theme)} placeholder="Ex: Viagem" /></Field>
+      <Field label="Valor desejado (R$)"><input type="number" value={form.valorDesejado} onChange={set("valorDesejado")} style={inputStyle(theme)} /></Field>
+      <Field label="Valor já economizado (R$)"><input type="number" value={form.valorAtual} onChange={set("valorAtual")} style={inputStyle(theme)} /></Field>
+      <Field label="Prazo"><input type="date" value={form.prazo} onChange={set("prazo")} style={inputStyle(theme)} /></Field>
+      <PrimaryBtn theme={theme} full onClick={() => { if (!form.nome || !form.valorDesejado) return; onSave({ id: uid(), ...form, valorDesejado: Number(form.valorDesejado), valorAtual: Number(form.valorAtual) || 0 }); }}>Salvar meta</PrimaryBtn>
+    </Modal>
+  );
+}
+
+function Investimentos({ data, update, theme }) {
+  const [modal, setModal] = useState(false);
+  const remove = (id) => update((d) => { d.investments = d.investments.filter((i) => i.id !== id); return d; });
+  const totalInvestido = data.investments.reduce((s, i) => s + Number(i.valorInvestido), 0);
+  const totalAtual = data.investments.reduce((s, i) => s + Number(i.valorAtual), 0);
+  const lucro = totalAtual - totalInvestido;
+  return (
+    <div>
+      <div style={{ display: "flex", gap: 10, marginBottom: 14 }}>
+        <StatMini theme={theme} label="Total investido" value={fmt(totalInvestido)} icon={PiggyBank} />
+        <StatMini theme={theme} label="Lucro / prejuízo" value={fmt(lucro)} icon={lucro >= 0 ? TrendingUp : TrendingDown} tone={lucro >= 0 ? "accent" : "danger"} />
+      </div>
+      <PrimaryBtn theme={theme} full onClick={() => setModal(true)}><Plus size={15} />Novo investimento</PrimaryBtn>
+      <div style={{ marginTop: 14 }}>
+        {data.investments.length === 0 && <Card theme={theme}><Empty theme={theme} text="Nenhum investimento cadastrado." /></Card>}
+        {data.investments.map((inv) => {
+          const l = inv.valorAtual - inv.valorInvestido;
+          const rent = inv.valorInvestido > 0 ? (l / inv.valorInvestido) * 100 : 0;
+          return (
+            <Card key={inv.id} theme={theme}>
+              <div style={{ display: "flex", justifyContent: "space-between" }}>
+                <div><div style={{ fontWeight: 700, fontSize: 14 }}>{inv.nome}</div><div style={{ fontSize: 11.5, color: theme.textMuted }}>{inv.tipo}</div></div>
+                <IconBtn theme={theme} icon={Trash2} tone="danger" onClick={() => remove(inv.id)} />
+              </div>
+              <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, marginTop: 8 }}>
+                <span>Investido: <b>{fmt(inv.valorInvestido)}</b></span><span>Atual: <b>{fmt(inv.valorAtual)}</b></span>
+                <span style={{ color: l >= 0 ? theme.primary : theme.danger, fontWeight: 700 }}>{fmtPct(rent)}</span>
+              </div>
+            </Card>
+          );
+        })}
+      </div>
+      {modal && <InvestForm theme={theme} onClose={() => setModal(false)} onSave={(i) => { update((d) => { d.investments.push(i); return d; }); setModal(false); }} />}
+    </div>
+  );
+}
+
+function InvestForm({ theme, onClose, onSave }) {
+  const tipos = ["Tesouro Direto","CDB","LCI","LCA","Fundos","FIIs","Ações","ETFs","Criptomoedas","Outros"];
+  const [form, setForm] = useState({ nome: "", tipo: tipos[0], valorInvestido: "", valorAtual: "" });
+  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  return (
+    <Modal theme={theme} title="Novo investimento" onClose={onClose}>
+      <Field label="Nome"><input value={form.nome} onChange={set("nome")} style={inputStyle(theme)} placeholder="Ex: Tesouro Selic 2029" /></Field>
+      <Field label="Tipo"><select value={form.tipo} onChange={set("tipo")} style={inputStyle(theme)}>{tipos.map((t) => <option key={t}>{t}</option>)}</select></Field>
+      <Field label="Valor investido (R$)"><input type="number" value={form.valorInvestido} onChange={set("valorInvestido")} style={inputStyle(theme)} /></Field>
+      <Field label="Valor atual (R$)"><input type="number" value={form.valorAtual} onChange={set("valorAtual")} style={inputStyle(theme)} /></Field>
+      <PrimaryBtn theme={theme} full onClick={() => { if (!form.nome || !form.valorInvestido) return; onSave({ id: uid(), ...form, valorInvestido: Number(form.valorInvestido), valorAtual: Number(form.valorAtual) || Number(form.valorInvestido) }); }}>Salvar investimento</PrimaryBtn>
+    </Modal>
+  );
+}
+
+function Relatorios({ data, theme }) {
+  const mk = nowMonthKey();
+  const thisM = computeMonthTotals(data, mk);
+  const lastM = computeMonthTotals(data, addMonths(mk, -1));
+  const topCat = Object.entries(thisM.byCategory).sort((a, b) => b[1] - a[1])[0];
+  const topCatName = topCat ? data.categories.find((c) => c.id === topCat[0])?.nome : "—";
+  const allExpenses = [...data.expenses];
+  const maiorGasto = allExpenses.length ? Math.max(...allExpenses.map((e) => Number(e.valor))) : 0;
+  const menorGasto = allExpenses.length ? Math.min(...allExpenses.map((e) => Number(e.valor))) : 0;
+  const mediaDiaria = thisM.totalExpenses / Math.max(dayOfMonthNow(), 1);
+  const mediaMensal = allExpenses.length ? allExpenses.reduce((s, e) => s + Number(e.valor), 0) / Math.max(1, new Set(allExpenses.map((e) => monthKeyOf(e.data))).size) : 0;
+  const formaPagCount = {};
+  data.expenses.forEach((e) => { formaPagCount[e.formaPagamento] = (formaPagCount[e.formaPagamento] || 0) + 1; });
+  const formaTop = Object.entries(formaPagCount).sort((a, b) => b[1] - a[1])[0];
+  const rows = [
+    ["Categoria que mais consumiu este mês", topCatName], ["Maior gasto individual", fmt(maiorGasto)],
+    ["Menor gasto individual", fmt(menorGasto)], ["Média diária de gastos (mês atual)", fmt(mediaDiaria)],
+    ["Média mensal histórica de gastos", fmt(mediaMensal)], ["Quantidade de compras (todo período)", allExpenses.length],
+    ["Forma de pagamento mais usada", formaTop ? formaTop[0] : "—"], ["Total de receitas este mês", fmt(thisM.totalIncome)],
+    ["Total comprometido este mês", fmt(thisM.totalCommitted)], ["Saldo este mês vs mês passado", `${fmt(thisM.saldo)} vs ${fmt(lastM.saldo)}`],
+  ];
+  const exportCSV = () => {
+    const header = "data,tipo,categoria,descricao,valor\n";
+    const expLines = data.expenses.map((e) => `${e.data},gasto,${data.categories.find((c) => c.id === e.categoriaId)?.nome || ""},${(e.descricao||"").replace(/,/g," ")},${e.valor}`);
+    const incLines = data.incomes.map((i) => `${i.data},receita,${i.categoria || ""},${(i.descricao||"").replace(/,/g," ")},${i.valor}`);
+    const csv = header + [...expLines, ...incLines].join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a"); a.href = url; a.download = "financas-export.csv"; a.click(); URL.revokeObjectURL(url);
+  };
+  return (
+    <div>
+      <SectionTitle theme={theme}>Resumo</SectionTitle>
+      <Card theme={theme}>
+        {rows.map(([label, val], i) => (
+          <div key={i} style={{ display: "flex", justifyContent: "space-between", padding: "8px 0", borderTop: i > 0 ? `1px dashed ${theme.border}` : "none", fontSize: 13 }}>
+            <span style={{ color: theme.textMuted }}>{label}</span><span className="ledger-num" style={{ fontWeight: 700 }}>{val}</span>
+          </div>
+        ))}
+      </Card>
+      <button onClick={exportCSV} style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6, width: "100%", border: `1px solid ${theme.border}`, background: theme.surface, color: theme.text, borderRadius: 12, padding: "10px 16px", fontSize: 14, fontWeight: 600 }}><Download size={15} />Exportar CSV</button>
+    </div>
+  );
+}
+
+function Config({ data, update, theme }) {
+  const setTheme = (t) => update((d) => { d.settings.theme = t; return d; });
+  const resetAll = () => { if (confirm("Isso apaga todos os dados salvos. Continuar?")) update(() => JSON.parse(JSON.stringify(DEFAULT_DATA))); };
+  return (
+    <div>
+      <SectionTitle theme={theme}>Aparência</SectionTitle>
+      <Card theme={theme}>
+        <div style={{ display: "flex", gap: 10 }}>
+          <button onClick={() => setTheme("light")} style={{ flex: 1, padding: 12, borderRadius: 12, border: `2px solid ${data.settings.theme === "light" ? theme.primary : theme.border}`, background: "transparent", color: theme.text, display: "flex", flexDirection: "column", alignItems: "center", gap: 6 }}><Sun size={18} />Claro</button>
+          <button onClick={() => setTheme("dark")} style={{ flex: 1, padding: 12, borderRadius: 12, border: `2px solid ${data.settings.theme === "dark" ? theme.primary : theme.border}`, background: "transparent", color: theme.text, display: "flex", flexDirection: "column", alignItems: "center", gap: 6 }}><Moon size={18} />Escuro</button>
+        </div>
+      </Card>
+      <SectionTitle theme={theme}>Dados</SectionTitle>
+      <Card theme={theme}>
+        <div style={{ fontSize: 12.5, color: theme.textMuted, marginBottom: 10 }}>Seus dados ficam salvos neste dispositivo (armazenamento local do navegador) e continuam disponíveis ao reabrir o app, mesmo offline.</div>
+        <button onClick={resetAll} style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6, width: "100%", border: `1px solid ${theme.danger}`, background: "transparent", color: theme.danger, borderRadius: 12, padding: "10px 16px", fontSize: 14, fontWeight: 600 }}><RotateCcw size={15} />Apagar todos os dados</button>
+      </Card>
+    </div>
+  );
+}
+
+/* ---------------- Investimentos e agenda ---------------- */
+const num = (v) => Number(String(v).replace(",", ".")) || 0;
+const br = (iso) => (iso || "").split("-").reverse().join("/");
+const hojeLocal = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+const dias = (a, b) => Math.round((new Date(b) - new Date(a)) / 86400000);
+
+// CDI diário oficial (Banco Central, série 12)
+function useCDI(lista) {
+  const inicio = lista.filter((f) => f.tipoTaxa === "CDI").map((f) => f.data).sort()[0];
+  const [cdi, setCdi] = useState({ serie: [], erro: false });
+  useEffect(() => {
+    if (!inicio) return;
+    const d = new Date(inicio); d.setDate(d.getDate() - 15);
+    fetch(`https://api.bcb.gov.br/dados/serie/bcdata.sgs.12/dados?formato=json&dataInicial=${br(d.toISOString().slice(0, 10))}&dataFinal=${br(hojeLocal())}`)
+      .then((r) => r.json())
+      .then((j) => setCdi({ serie: j.map((x) => ({ d: x.data.split("/").reverse().join("-"), v: Number(x.valor) / 100 })), erro: false }))
+      .catch(() => setCdi({ serie: [], erro: true }));
+  }, [inicio]);
+  return cdi;
+}
+
+function calcFixa(f, serie) {
+  const h = hojeLocal(), fim = f.venc && f.venc < h ? f.venc : h;
+  const n = Math.max(dias(f.data, fim), 0);
+  let bruto = f.valor, anual = null, semDado = false;
+  if (f.tipoTaxa === "CDI") {
+    if (!serie.length) semDado = true;
+    else {
+      serie.forEach((x) => { if (x.d >= f.data && x.d < fim) bruto *= 1 + x.v * f.taxa / 100; });
+      anual = Math.pow(1 + serie[serie.length - 1].v * f.taxa / 100, 252) - 1;
+    }
+  } else if (f.tipoTaxa === "Prefixado") {
+    anual = f.taxa / 100; bruto = f.valor * Math.pow(1 + anual, n / 365);
+  } else bruto = f.atual || f.valor;
+  const ganho = bruto - f.valor;
+  const isento = f.produto === "LCI" || f.produto === "LCA";
+  const iof = !isento && n < 30 ? Math.max(ganho, 0) * Math.floor((30 - n) * 100 / 30) / 100 : 0;
+  const aliq = isento ? (f.data <= "2026-12-31" ? 0 : 0.05) : n <= 180 ? 0.225 : n <= 360 ? 0.2 : n <= 720 ? 0.175 : 0.15;
+  const ir = Math.max(ganho - iof, 0) * aliq;
+  return { bruto, ganho, ir, iof, aliq, liquido: bruto - ir - iof, anual, semDado };
+}
+
+function posicoes(data) {
+  const p = {};
+  [...data.ops].sort((a, b) => a.data.localeCompare(b.data)).forEach((o) => {
+    const x = p[o.ticker] || (p[o.ticker] = { ticker: o.ticker, qtd: 0, custo: 0, realizado: 0 });
+    if (o.op === "Compra") { x.qtd += o.qtd; x.custo += o.qtd * o.preco; }
+    else { const q = Math.min(o.qtd, x.qtd), pm = x.qtd ? x.custo / x.qtd : 0; x.realizado += q * (o.preco - pm); x.qtd -= q; x.custo -= q * pm; }
+  });
+  return Object.values(p).map((x) => {
+    const c = data.quotes[x.ticker], pm = x.qtd ? x.custo / x.qtd : 0;
+    return { ...x, pm, cot: c, valor: c ? x.qtd * c.preco : x.custo, lucro: c ? x.qtd * c.preco - x.custo : 0 };
+  });
+}
+
+function Form({ theme, campos, botao, onSave, inicial }) {
+  const ini = () => Object.fromEntries(campos.map((c) => [c.k, inicial?.[c.k] ? inicial[c.k] : c.ops ? c.ops[0] : c.type === "date" && !c.opc ? hojeLocal() : ""]));
+  const [f, setF] = useState(ini);
+  const [aberto, setAberto] = useState(false);
+  const salvar = () => {
+    if (campos.some((c) => !c.opc && !f[c.k])) return alert("Preencha os campos obrigatórios.");
+    onSave(f); setF(ini());
+  };
+  if (!aberto && !inicial) return <div style={{ marginBottom: 12 }}><PrimaryBtn theme={theme} full onClick={() => setAberto(true)}>+ {botao}</PrimaryBtn></div>;
+  return <Card theme={theme}>
+    {!inicial && <button onClick={() => setAberto(false)} style={{ border: "none", background: "transparent", color: theme.textMuted, float: "right" }}>Fechar ✕</button>}
+    {campos.map((c) => <Field key={c.k} label={c.label}>
+      {c.ops ? <select value={f[c.k]} onChange={(e) => setF({ ...f, [c.k]: e.target.value })} style={inputStyle(theme)}>{c.ops.map((o) => <option key={o}>{o}</option>)}</select>
+        : <input type={c.type || "text"} inputMode={c.num ? "decimal" : undefined} value={f[c.k]} onChange={(e) => setF({ ...f, [c.k]: e.target.value })} style={inputStyle(theme)} />}
+    </Field>)}
+    <PrimaryBtn theme={theme} full onClick={salvar}>{botao}</PrimaryBtn>
+  </Card>;
+}
+
+function Linha({ theme, titulo, sub, onDel, children }) {
+  return <Card theme={theme}>
+    <div style={{ display: "flex", justifyContent: "space-between" }}><strong>{titulo}</strong>{onDel && <IconBtn theme={theme} icon={Trash2} tone="danger" onClick={() => confirm("Excluir?") && onDel()} />}</div>
+    <div style={{ fontSize: 12, color: theme.textMuted, marginBottom: 6 }}>{sub}</div>
+    <div style={{ fontSize: 13, lineHeight: 1.7 }}>{children}</div>
+  </Card>;
+}
+
+function Carteira({ data, update, theme }) {
+  const [aba, setAba] = useState("Renda fixa");
+  const cdi = useCDI(data.fixa);
+  const del = (k, id) => update((d) => { d[k] = d[k].filter((x) => x.id !== id); return d; });
+  const add = (k, v) => update((d) => { d[k].push({ id: uid(), ...v }); return d; });
+  return <div>
+    <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
+      {["Renda fixa", "Ações/FIIs", "Proventos"].map((a) => <button key={a} onClick={() => setAba(a)} style={{ flex: 1, padding: 9, borderRadius: 10, border: `1px solid ${theme.border}`, background: aba === a ? theme.primary : theme.surface, color: aba === a ? "#fff" : theme.text }}>{a}</button>)}
+    </div>
+    {aba === "Renda fixa" && <>
+      {cdi.erro && <Card theme={theme}>Não foi possível obter o CDI do Banco Central agora.</Card>}
+      {data.fixa.map((f) => { const r = calcFixa(f, cdi.serie); return (
+        <Linha key={f.id} theme={theme} titulo={`${f.produto} ${f.nome}`} onDel={() => del("fixa", f.id)}
+          sub={`${br(f.data)}${f.venc ? " até " + br(f.venc) : ""} · ${f.tipoTaxa === "CDI" ? f.taxa + "% do CDI" : f.tipoTaxa === "Prefixado" ? f.taxa + "% a.a." : "valor informado por você"}`}>
+          Investido: {fmt(f.valor)}<br />
+          {r.semDado ? "Aguardando dados do CDI…" : <>
+            Saldo bruto: {fmt(r.bruto)}<br />Rendimento: {fmt(r.ganho)} ({(r.ganho / f.valor * 100).toFixed(2)}%)<br />
+            IR estimado ({(r.aliq * 100).toFixed(1)}%): {fmt(r.ir)}{r.iof > 0 && ` · IOF: ${fmt(r.iof)}`}<br />
+            <strong>Líquido: {fmt(r.liquido)}</strong>
+            {r.anual !== null && <><br />Projeção bruta em 12 meses, se a taxa não mudar: {fmt(r.bruto * (1 + r.anual))}</>}
+          </>}
+          {f.tipoTaxa === "CDI" && cdi.serie.length > 0 && <div style={{ fontSize: 11, color: theme.textMuted }}>CDI: Banco Central, até {br(cdi.serie[cdi.serie.length - 1].d)}</div>}
+        </Linha>); })}
+      <Form theme={theme} botao="Adicionar aplicação" onSave={(v) => add("fixa", { ...v, valor: num(v.valor), taxa: num(v.taxa), atual: num(v.atual) })} campos={[
+        { k: "produto", label: "Produto", ops: ["CDB", "LCI", "LCA", "Tesouro", "Outro"] }, { k: "nome", label: "Banco / título" },
+        { k: "valor", label: "Valor investido (R$)", num: true }, { k: "data", label: "Data da aplicação", type: "date" },
+        { k: "venc", label: "Vencimento", type: "date", opc: true }, { k: "tipoTaxa", label: "Tipo de taxa", ops: ["CDI", "Prefixado", "Manual"] },
+        { k: "taxa", label: "Taxa (% do CDI ou % ao ano)", num: true, opc: true }, { k: "atual", label: "Saldo atual (só no tipo Manual)", num: true, opc: true }]} />
+    </>}
+    {aba === "Ações/FIIs" && <>
+      <Atualizar data={data} update={update} theme={theme} />
+      {posicoes(data).map((p) => <Linha key={p.ticker} theme={theme} titulo={p.ticker} sub={p.cot ? `Cotação ${p.cot.fonte ? "automática (" + p.cot.fonte + ")" : "informada por você"} em ${br(p.cot.data)}` : "Sem cotação: valor mostrado pelo custo"}>
+        Quantidade: {p.qtd} · Preço médio: {fmt(p.pm)}<br />Valor atual: {fmt(p.valor)}<br />
+        {p.cot && <>Lucro/prejuízo: {fmt(p.lucro)} ({p.custo ? (p.lucro / p.custo * 100).toFixed(2) : 0}%)<br /></>}
+        {p.realizado !== 0 && <>Resultado já realizado: {fmt(p.realizado)}</>}
+        <input inputMode="decimal" placeholder="Atualizar cotação e tocar fora" style={inputStyle(theme)} onBlur={(e) => { const v = num(e.target.value); if (v > 0) { update((d) => { d.quotes[p.ticker] = { preco: v, data: hojeLocal() }; return d; }); e.target.value = ""; } }} />
+      </Linha>)}
+      <Form theme={theme} botao="Registrar operação" onSave={(v) => add("ops", { ...v, ticker: v.ticker.trim().toUpperCase(), qtd: num(v.qtd), preco: num(v.preco) })} campos={[
+        { k: "op", label: "Operação", ops: ["Compra", "Venda"] }, { k: "ticker", label: "Código (ex.: ITUB4)" },
+        { k: "qtd", label: "Quantidade", num: true }, { k: "preco", label: "Preço por unidade (R$)", num: true }, { k: "data", label: "Data", type: "date" }]} />
+      {data.ops.map((o) => <Linha key={o.id} theme={theme} titulo={`${o.op} ${o.ticker}`} sub={`${br(o.data)} · ${o.qtd} x ${fmt(o.preco)}`} onDel={() => del("ops", o.id)} />)}
+    </>}
+    {aba === "Proventos" && <>
+      <Card theme={theme}>Total recebido: <strong>{fmt(data.proventos.reduce((s, x) => s + x.valor, 0))}</strong></Card>
+      <Form theme={theme} botao="Registrar provento" onSave={(v) => add("proventos", { ...v, ticker: v.ticker.toUpperCase(), valor: num(v.valor) })} campos={[
+        { k: "tipo", label: "Tipo", ops: ["Dividendo", "JCP", "Rendimento FII"] }, { k: "ticker", label: "Código" },
+        { k: "valor", label: "Valor líquido recebido (R$)", num: true }, { k: "data", label: "Data", type: "date" }]} />
+      {data.proventos.map((x) => <Linha key={x.id} theme={theme} titulo={`${x.ticker} · ${fmt(x.valor)}`} sub={`${x.tipo} em ${br(x.data)}`} onDel={() => del("proventos", x.id)} />)}
+    </>}
+    {data.investments.length > 0 && <><SectionTitle theme={theme}>Cadastros anteriores</SectionTitle><Investimentos data={data} update={update} theme={theme} /></>}
+  </div>;
+}
+
+const CORES = { Financeiro: "#D4A017", Trabalho: "#3B82F6", Estudos: "#8B5CF6", Pessoal: "#10B981", Outros: "#9CA3AF" };
+const SEMANA = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
+const somaDias = (iso, n) => { const d = new Date(iso + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const diaSemana = (iso) => new Date(iso + "T12:00:00Z").getUTCDay();
+
+function ocorre(t, dia) {
+  if (dia < t.data || (t.fora || []).includes(dia)) return false;
+  const r = t.repete, dd = Number(t.data.slice(8));
+  if (r === "Todo dia") return true;
+  if (r === "Toda semana") return diaSemana(dia) === diaSemana(t.data);
+  if (r === "Dias escolhidos") return (t.diasSem || "").toLowerCase().includes(SEMANA[diaSemana(dia)].toLowerCase());
+  if (r === "Todo mês") return Number(dia.slice(8)) === Math.min(dd, daysInMonth(dia.slice(0, 7)));
+  if (r === "Todo ano") return dia.slice(5) === t.data.slice(5);
+  return dia === t.data;
+}
+const feita = (t, dia) => (t.feitas || []).includes(dia) || (!!t.feito && dia === t.data);
+
+function Agenda({ data, update, theme }) {
+  const h = hojeLocal();
+  const [visao, setVisao] = useState("Mês");
+  const [sel, setSel] = useState(h);
+  const [editando, setEditando] = useState(null);
+  const eventos = [...data.agenda, ...data.fixa.filter((f) => f.venc).map((f) => ({ id: "v" + f.id, titulo: `Vencimento ${f.produto} ${f.nome}`, data: f.venc, cat: "Financeiro", auto: true }))];
+  const doDia = (dia) => eventos.filter((t) => ocorre(t, dia)).map((t) => ({ t, dia, ok: feita(t, dia) }));
+  const mes = sel.slice(0, 7);
+  const dias_ = visao === "Dia" ? [sel] : visao === "Semana" ? Array.from({ length: 7 }, (_, i) => somaDias(sel, i - diaSemana(sel))) : Array.from({ length: daysInMonth(mes) }, (_, i) => `${mes}-${String(i + 1).padStart(2, "0")}`);
+  const periodo = dias_.flatMap(doDia);
+  const lista = (visao === "Semana" ? periodo : doDia(sel)).sort((a, b) => (a.dia + (a.t.hora || "")).localeCompare(b.dia + (b.t.hora || "")));
+  const atrasados = Array.from({ length: 60 }, (_, i) => somaDias(h, -i - 1)).flatMap(doDia).filter((x) => !x.ok && !x.t.auto && x.t.status !== "Cancelada");
+  const mover = (s) => {
+    if (visao !== "Mês") return setSel(somaDias(sel, s * (visao === "Dia" ? 1 : 7)));
+    const d = new Date(mes + "-01T12:00:00Z"); d.setUTCMonth(d.getUTCMonth() + s); setSel(d.toISOString().slice(0, 10));
+  };
+
+  const alternar = ({ t, dia, ok }) => {
+    const valor = num(t.valor || 0), chave = `ag-${t.id}-${dia}`;
+    if (valor > 0 && !confirm(ok ? "Reabrir e remover o lançamento criado?" : `Confirmar ${t.tipoValor === "Recebimento" ? "recebimento" : "pagamento"} de ${fmt(valor)} hoje?`)) return;
+    update((d) => {
+      const e = d.agenda.find((x) => x.id === t.id);
+      e.feitas = (e.feitas || []).filter((x) => x !== dia);
+      if (dia === e.data) e.feito = false;
+      d.expenses = d.expenses.filter((x) => x.id !== chave); d.incomes = d.incomes.filter((x) => x.id !== chave);
+      if (!ok) {
+        e.feitas.push(dia);
+        if (valor > 0 && t.tipoValor === "Recebimento") d.incomes.push({ id: chave, valor, data: h, descricao: t.titulo, categoria: "Outros", conta: "" });
+        else if (valor > 0) d.expenses.push({ id: chave, valor, data: h, descricao: t.titulo, categoriaId: (d.categories.find((c) => c.nome === "Outros") || d.categories[0])?.id, formaPagamento: "Débito", hora: "", local: "", obs: "Criado pela Agenda" });
+      }
+      return d;
+    });
+  };
+  const salvar = (v) => { update((d) => { if (editando) Object.assign(d.agenda.find((x) => x.id === editando.id), v); else d.agenda.push({ id: uid(), ...v }); return d; }); setSel(v.data); setEditando(null); };
+  const apagar = (id, dia) => update((d) => { if (dia) { const e = d.agenda.find((x) => x.id === id); e.fora = [...(e.fora || []), dia]; } else d.agenda = d.agenda.filter((x) => x.id !== id); return d; });
+  const btn = { padding: "7px 10px", borderRadius: 8, border: `1px solid ${theme.border}`, background: theme.surface, color: theme.text, fontSize: 12.5 };
+  const hoje = doDia(h);
+
+  return <div>
+    <Card theme={theme}><strong>Hoje</strong><div style={{ fontSize: 13 }}>{hoje.filter((x) => !x.ok).length} pendentes · {hoje.filter((x) => x.ok).length} concluídos · {atrasados.length} atrasados (60 dias)</div></Card>
+    {atrasados.slice(0, 5).map((x) => <div key={x.t.id + x.dia} onClick={() => { setSel(x.dia); setVisao("Dia"); }} style={{ color: theme.danger, fontSize: 13, marginBottom: 4 }}>Atrasado: {x.t.titulo} ({br(x.dia)})</div>)}
+    <div style={{ display: "flex", gap: 6, margin: "10px 0", alignItems: "center" }}>
+      <button style={btn} onClick={() => mover(-1)}>‹</button>
+      {["Dia", "Semana", "Mês"].map((v) => <button key={v} style={{ ...btn, flex: 1, background: v === visao ? theme.primary : theme.surface, color: v === visao ? "#fff" : theme.text }} onClick={() => setVisao(v)}>{v}</button>)}
+      <button style={btn} onClick={() => mover(1)}>›</button>
+    </div>
+    <div style={{ textAlign: "center", marginBottom: 8 }}>{visao === "Mês" ? monthLabel(mes) : br(sel)} · {periodo.length ? Math.round(periodo.filter((x) => x.ok).length / periodo.length * 100) : 0}% concluído</div>
+    {visao === "Mês" && <Card theme={theme}><div style={{ display: "grid", gridTemplateColumns: "repeat(7,1fr)", textAlign: "center", fontSize: 12, gap: 3 }}>
+      {SEMANA.map((d) => <strong key={d}>{d}</strong>)}
+      {Array.from({ length: diaSemana(mes + "-01") }, (_, i) => <span key={"v" + i} />)}
+      {dias_.map((dia) => <div key={dia} onClick={() => setSel(dia)} style={{ padding: "4px 0", borderRadius: 6, border: `1px solid ${dia === sel ? theme.primary : "transparent"}`, fontWeight: dia === h ? 800 : 400 }}>
+        {Number(dia.slice(8))}<div style={{ height: 6, display: "flex", justifyContent: "center", gap: 2 }}>{doDia(dia).slice(0, 3).map((x) => <span key={x.t.id} style={{ width: 5, height: 5, borderRadius: 5, background: CORES[x.t.cat] || CORES.Outros }} />)}</div>
+      </div>)}
+    </div></Card>}
+    {lista.length === 0 && <Empty theme={theme} text="Nada neste período." />}
+    {lista.map((x) => { const { t, dia, ok } = x, serie = t.repete && t.repete !== "Não repete"; return (
+      <div key={t.id + dia} style={{ borderLeft: `4px solid ${CORES[t.cat] || CORES.Outros}` }}>
+        <Linha theme={theme} titulo={(ok ? "✓ " : "") + t.titulo} sub={`${br(dia)} ${t.hora || ""}${t.fim ? "–" + t.fim : ""} · ${t.cat || "Outros"}${t.auto ? " · automático" : ` · ${t.prio} · ${ok ? "Concluída" : t.status && t.status !== "Pendente" ? t.status : dia < h ? "Atrasada" : "Pendente"}`}`}>
+          {!t.auto && <ExtrasEvento t={t} data={data} update={update} theme={theme} />}
+          {t.desc}{t.local && <div>Local: {t.local}</div>}{num(t.valor || 0) > 0 && <div>{fmt(num(t.valor))}</div>}
+          {!t.auto && <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 6 }}>
+            <button style={btn} onClick={() => alternar(x)}>{ok ? "Reabrir" : num(t.valor || 0) > 0 ? (t.tipoValor === "Recebimento" ? "Marcar recebida" : "Marcar paga") : "Concluir"}</button>
+            <button style={btn} onClick={() => lembrete({ ...t, data: dia })}>Lembrete</button>
+            <button style={btn} onClick={() => setEditando(t)}>{serie ? "Editar série" : "Editar"}</button>
+            {serie && <button style={btn} onClick={() => confirm("Excluir só este dia?") && apagar(t.id, dia)}>Excluir este dia</button>}
+            <button style={btn} onClick={() => confirm(serie ? "Excluir a série toda?" : "Excluir?") && apagar(t.id)}>Excluir</button>
+          </div>}
+        </Linha>
+      </div>); })}
+    <SectionTitle theme={theme}>{editando ? "Editando: " + editando.titulo : "Novo compromisso ou tarefa"}</SectionTitle>
+    {editando && <button style={btn} onClick={() => setEditando(null)}>Cancelar edição</button>}
+    <Form key={editando?.id || "novo"} inicial={editando} theme={theme} botao={editando ? "Salvar alterações" : "Adicionar"} onSave={salvar} campos={[
+      { k: "titulo", label: "Título" }, { k: "cat", label: "Categoria", ops: Object.keys(CORES) }, { k: "data", label: "Data", type: "date" },
+      { k: "hora", label: "Início", type: "time", opc: true }, { k: "fim", label: "Fim", type: "time", opc: true },
+      { k: "prio", label: "Prioridade", ops: ["Média", "Alta", "Baixa"] }, { k: "repete", label: "Repetição", ops: ["Não repete", "Todo dia", "Toda semana", "Dias escolhidos", "Todo mês", "Todo ano"] },
+      { k: "diasSem", label: "Dias escolhidos (ex.: Seg, Qua, Sex)", opc: true }, { k: "valor", label: "Valor (R$), se for conta", num: true, opc: true },
+      { k: "tipoValor", label: "Tipo do valor", ops: ["Pagamento", "Recebimento"] }, { k: "local", label: "Local", opc: true }, { k: "desc", label: "Descrição", opc: true }]} />
+  </div>;
+}
+
+function Patrimonio({ data, theme }) {
+  const cdi = useCDI(data.fixa);
+  const fixa = data.fixa.reduce((s, f) => s + calcFixa(f, cdi.serie).liquido, 0);
+  const rv = posicoes(data).reduce((s, p) => s + p.valor, 0);
+  const total = fixa + rv;
+  if (!total) return null;
+  return <Card theme={theme}>
+    <div style={{ fontSize: 12, color: theme.textMuted }}>Carteira (renda fixa líquida + ações/FIIs)</div>
+    <div className="ledger-num" style={{ fontSize: 24, fontWeight: 700 }}>{fmt(total)}</div>
+    <div style={{ fontSize: 12.5 }}>Renda fixa {fmtPct(fixa / total * 100)} · Ações/FIIs {fmtPct(rv / total * 100)}</div>
+  </Card>;
+}
+
+/* ---------------- Cotações, estudos, análise e backup ---------------- */
+async function cotar(ticker, token) {
+  const r = await fetch(`https://brapi.dev/api/quote/${encodeURIComponent(ticker)}${token ? "?token=" + encodeURIComponent(token) : ""}`);
+  if (!r.ok) throw new Error(`${ticker}: erro ${r.status}`);
+  const q = (await r.json()).results?.[0];
+  if (!q?.regularMarketPrice) throw new Error(`${ticker}: sem cotação`);
+  return { preco: q.regularMarketPrice, data: String(q.regularMarketTime || hojeLocal()).slice(0, 10), nome: q.longName || q.shortName, fonte: "brapi.dev" };
+}
+
+function baixar(nome, texto, tipo) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([texto], { type: tipo })); a.download = nome; a.click();
+}
+
+function Atualizar({ data, update, theme }) {
+  const [msg, setMsg] = useState("");
+  const rodar = async () => {
+    const erros = [];
+    setMsg("Atualizando…");
+    for (const p of posicoes(data).filter((x) => x.qtd > 0)) {
+      try { const c = await cotar(p.ticker, data.settings.token); update((d) => { d.quotes[p.ticker] = c; return d; }); }
+      catch (e) { erros.push(e.message); }
+    }
+    setMsg(erros.length ? `Falhou: ${erros.join("; ")}. Confira a chave.` : "Cotações atualizadas.");
+  };
+  return <Card theme={theme}>
+    <Field label="Chave gratuita da brapi.dev"><input type="password" value={data.settings.token || ""} onChange={(e) => update((d) => { d.settings.token = e.target.value.trim(); return d; })} style={inputStyle(theme)} /></Field>
+    <PrimaryBtn theme={theme} full onClick={rodar}>Atualizar cotações</PrimaryBtn>
+    <div style={{ fontSize: 12, marginTop: 6 }}>{msg}</div>
+  </Card>;
+}
+
+function Estudos({ data, theme }) {
+  const [t, setT] = useState("");
+  const [res, setRes] = useState(null);
+  const [erro, setErro] = useState("");
+  const buscar = async () => {
+    setErro(""); setRes(null);
+    const ticker = t.trim().toUpperCase();
+    if (!ticker) return;
+    try { setRes({ ticker, ...(await cotar(ticker, data.settings.token)) }); }
+    catch (e) { setRes({ ticker }); setErro(e.message); }
+  };
+  const link = (texto, url) => <div><a href={url} target="_blank" rel="noreferrer" style={{ color: theme.primary }}>{texto}</a></div>;
+  return <div>
+    <Card theme={theme}>
+      <Field label="Código da ação (ex.: WEGE3)"><input value={t} onChange={(e) => setT(e.target.value)} style={inputStyle(theme)} /></Field>
+      <PrimaryBtn theme={theme} full onClick={buscar}>Pesquisar</PrimaryBtn>
+    </Card>
+    {res && <Card theme={theme}>
+      <strong>{res.ticker}</strong> {res.nome}
+      {res.preco && <div>{fmt(res.preco)} · {res.fonte}, {br(res.data)}</div>}
+      {erro && <div style={{ color: theme.danger }}>{erro}</div>}
+      {link("Documentos oficiais na CVM (ITR, DFP, fatos relevantes)", "https://www.rad.cvm.gov.br/ENET/frmConsultaExternaCVM.aspx")}
+      {link("Buscar o site de Relações com Investidores", `https://www.google.com/search?q=${encodeURIComponent(res.ticker + " relações com investidores resultados")}`)}
+    </Card>}
+  </div>;
+}
+
+function Analise({ data, theme }) {
+  const mk = nowMonthKey(), t = computeMonthTotals(data, mk);
+  const pos = posicoes(data).filter((p) => p.qtd > 0);
+  const total = pos.reduce((s, p) => s + p.valor, 0);
+  const avisos = [
+    ...pos.filter((p) => pos.length > 1 && p.valor / total > 0.25).map((p) => `${p.ticker} é ${fmtPct(p.valor / total * 100)} da sua renda variável (alerta acima de 25%).`),
+    ...generateInsights(data, mk).map((i) => i.text),
+  ];
+  const prov = data.proventos.filter((p) => p.data.startsWith(mk)).reduce((s, p) => s + p.valor, 0);
+  const top = Object.entries(t.byCategory).sort((a, b) => b[1] - a[1])[0];
+  const texto = [`Relatório de ${monthLabel(mk)}`, `Receitas: ${fmt(t.totalIncome)}`, `Despesas: ${fmt(t.totalCommitted)}`, `Saldo: ${fmt(t.saldo)}`,
+    `Maior categoria: ${top ? (data.categories.find((c) => c.id === top[0])?.nome || "Outros") + " " + fmt(top[1]) : "sem gastos"}`,
+    `Ações/FIIs (cotação ou custo): ${fmt(total)}`, `Proventos no mês: ${fmt(prov)}`, "", ...avisos, "", "Análise automática por regras simples. Não é recomendação de investimento."].join("\n");
+  return <div>
+    {pos.length > 0 && <Card theme={theme}>
+      <ResponsiveContainer width="100%" height={200}><BarChart data={pos}><XAxis dataKey="ticker" tick={{ fontSize: 10 }} /><YAxis width={45} tick={{ fontSize: 10 }} /><Tooltip formatter={(v) => fmt(v)} /><Bar dataKey="valor" name="Valor" fill={theme.primary} /></BarChart></ResponsiveContainer>
+    </Card>}
+    <Card theme={theme}><div style={{ whiteSpace: "pre-wrap", fontSize: 13 }}>{texto}</div></Card>
+    <PrimaryBtn theme={theme} full onClick={() => baixar(`relatorio-${mk}.txt`, texto, "text/plain")}>Baixar relatório</PrimaryBtn>
+  </div>;
+}
+
+function lembrete(t) {
+  const d = t.data.replace(/-/g, ""), h = (t.hora || "09:00").replace(":", "") + "00";
+  baixar("lembrete.ics", ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Financas//PT", "BEGIN:VEVENT", `UID:${t.id}@financas`,
+    `DTSTAMP:${new Date().toISOString().replace(/[-:]|\.\d{3}/g, "")}`, `DTSTART:${d}T${h}`, `SUMMARY:${t.titulo}`,
+    "BEGIN:VALARM", "TRIGGER:-PT30M", "ACTION:DISPLAY", `DESCRIPTION:${t.titulo}`, "END:VALARM", "END:VEVENT", "END:VCALENDAR"].join("\r\n"), "text/calendar");
+}
+
+function Backup({ data, update, theme }) {
+  const importar = async (e) => {
+    try {
+      const j = JSON.parse(await e.target.files[0].text());
+      if (!Array.isArray(j.expenses)) throw 0;
+      if (confirm("Substituir os dados atuais pelo backup?")) update((d) => ({ ...DEFAULT_DATA, ...j, settings: { ...d.settings, ...j.settings } }));
+    } catch { alert("Arquivo de backup inválido."); }
+  };
+  return <Card theme={theme}>
+    <PrimaryBtn theme={theme} full onClick={() => baixar("backup-financas.json", JSON.stringify({ ...data, settings: { ...data.settings, token: "" } }), "application/json")}>Fazer backup</PrimaryBtn>
+    <Field label="Restaurar backup"><input type="file" accept=".json" onChange={importar} /></Field>
+  </Card>;
+}
+
+/* ---------------- Anotações ---------------- */
+const CATS_NOTA = ["Finanças", "Investimentos", "Estudos", "Trabalho", "Pessoal", "Outros"];
+
+function Anotacoes({ data, update, theme }) {
+  const [aberta, setAberta] = useState(null);
+  const [busca, setBusca] = useState("");
+  const [filtro, setFiltro] = useState("Todas");
+  const [cat, setCat] = useState("Todas as categorias");
+  const muda = (id, campos) => update((d) => { Object.assign(d.notes.find((n) => n.id === id), campos, { editada: new Date().toISOString() }); return d; });
+  const criar = (base) => { const id = uid(), agora = new Date().toISOString(); update((d) => { d.notes.push({ titulo: "", texto: "", cat: "Outros", tags: "", fav: false, arq: false, lixo: false, criada: agora, ...base, id, editada: agora }); return d; }); setAberta(id); };
+  const botao = { padding: "7px 10px", borderRadius: 8, border: `1px solid ${theme.border}`, background: theme.surface, color: theme.text, fontSize: 12.5 };
+  const n = data.notes.find((x) => x.id === aberta);
+
+  if (n) {
+    const linhas = n.texto.split("\n");
+    const marcar = (i) => { const l = [...linhas]; l[i] = l[i].startsWith("[x]") ? "[ ]" + l[i].slice(3) : "[x]" + l[i].slice(3); muda(n.id, { texto: l.join("\n") }); };
+    return <Card theme={theme}>
+      <button style={botao} onClick={() => setAberta(null)}>← Voltar</button>
+      <input placeholder="Título" value={n.titulo} onChange={(e) => muda(n.id, { titulo: e.target.value })} style={{ ...inputStyle(theme), margin: "10px 0", fontWeight: 700 }} />
+      <select value={n.cat} onChange={(e) => muda(n.id, { cat: e.target.value })} style={inputStyle(theme)}>{CATS_NOTA.map((c) => <option key={c}>{c}</option>)}</select>
+      <input placeholder="Tags separadas por vírgula" value={n.tags} onChange={(e) => muda(n.id, { tags: e.target.value })} style={{ ...inputStyle(theme), margin: "10px 0" }} />
+      <textarea rows={12} placeholder="Escreva aqui…" value={n.texto} onChange={(e) => muda(n.id, { texto: e.target.value })} style={{ ...inputStyle(theme), resize: "vertical" }} />
+      <button style={{ ...botao, margin: "8px 0" }} onClick={() => muda(n.id, { texto: (n.texto ? n.texto + "\n" : "") + "[ ] " })}>+ Item de checklist</button>
+      {linhas.map((l, i) => /^\[[ x]\]/.test(l) && <label key={i} style={{ display: "block", padding: "4px 0" }}>
+        <input type="checkbox" checked={l.startsWith("[x]")} onChange={() => marcar(i)} /> {l.slice(3)}</label>)}
+      <ExtrasNota n={n} data={data} update={update} theme={theme} />
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 10 }}>
+        {n.lixo ? <>
+          <button style={botao} onClick={() => muda(n.id, { lixo: false })}>Recuperar</button>
+          <button style={{ ...botao, color: theme.danger }} onClick={() => { if (confirm("Excluir para sempre?")) { setAberta(null); update((d) => { d.notes = d.notes.filter((x) => x.id !== n.id); return d; }); } }}>Excluir para sempre</button>
+        </> : <>
+          <button style={botao} onClick={() => muda(n.id, { fav: !n.fav })}>{n.fav ? "★ Favorita" : "☆ Favoritar"}</button>
+          <button style={botao} onClick={() => muda(n.id, { arq: !n.arq })}>{n.arq ? "Desarquivar" : "Arquivar"}</button>
+          <button style={botao} onClick={() => criar({ ...n, titulo: n.titulo + " (cópia)" })}>Duplicar</button>
+          <button style={botao} onClick={() => navigator.clipboard.writeText(`${n.titulo}\n\n${n.texto}`).then(() => alert("Copiado."), () => alert("Não foi possível copiar."))}>Copiar</button>
+          <button style={botao} onClick={() => { muda(n.id, { lixo: true }); setAberta(null); }}>Mover para lixeira</button>
+        </>}
+      </div>
+    </Card>;
+  }
+
+  const termo = busca.toLowerCase();
+  const lista = data.notes
+    .filter((x) => (filtro === "Lixeira" ? x.lixo : !x.lixo && (filtro === "Arquivadas" ? x.arq : !x.arq && (filtro !== "Favoritas" || x.fav))))
+    .filter((x) => cat === "Todas as categorias" || x.cat === cat)
+    .filter((x) => `${x.titulo} ${x.texto} ${x.cat} ${x.tags}`.toLowerCase().includes(termo))
+    .sort((a, b) => b.editada.localeCompare(a.editada));
+  return <div>
+    <PrimaryBtn theme={theme} full onClick={() => criar({})}>Nova anotação</PrimaryBtn>
+    <input placeholder="Pesquisar…" value={busca} onChange={(e) => setBusca(e.target.value)} style={{ ...inputStyle(theme), margin: "10px 0" }} />
+    <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
+      <select value={filtro} onChange={(e) => setFiltro(e.target.value)} style={inputStyle(theme)}>{["Todas", "Favoritas", "Arquivadas", "Lixeira"].map((o) => <option key={o}>{o}</option>)}</select>
+      <select value={cat} onChange={(e) => setCat(e.target.value)} style={inputStyle(theme)}>{["Todas as categorias", ...CATS_NOTA].map((o) => <option key={o}>{o}</option>)}</select>
+    </div>
+    {lista.length === 0 && <Empty theme={theme} text="Nenhuma anotação aqui." />}
+    {lista.map((x) => <div key={x.id} onClick={() => setAberta(x.id)} style={{ cursor: "pointer" }}><Card theme={theme}>
+      <strong>{x.fav ? "★ " : ""}{x.titulo || "Sem título"}</strong>
+      <div style={{ fontSize: 13, margin: "4px 0" }}>{x.texto.slice(0, 90)}</div>
+      <div style={{ fontSize: 11.5, color: theme.textMuted }}>{x.cat}{x.tags && " · " + x.tags} · {br(x.editada.slice(0, 10))}</div>
+    </Card></div>)}
+  </div>;
+}
+
+/* ---------------- Contas, cartões e extratos ---------------- */
+const diaNoMes = (mk, d) => `${mk}-${String(Math.min(d, daysInMonth(mk))).padStart(2, "0")}`;
+function primeiroVenc(compra, fecha, vence) {
+  let mk = compra.slice(0, 7);
+  const prox = (m) => addMonthsToDate(m + "-01", 1).slice(0, 7);
+  if (compra > diaNoMes(mk, fecha)) mk = prox(mk);
+  if (vence <= fecha) mk = prox(mk);
+  return diaNoMes(mk, vence);
+}
+const valorBR = (s) => { let v = String(s).replace(/[R$\s"]/g, ""); if (v.includes(",")) v = v.replace(/\./g, "").replace(",", "."); return Number(v); };
+function lerCSV(texto) {
+  const linhas = texto.replace(/^\uFEFF/, "").split(/\r?\n/).filter((l) => l.trim());
+  const sep = (linhas[0] || "").includes(";") ? ";" : ",";
+  const corta = (l) => l.split(new RegExp(`${sep}(?=(?:[^"]*"[^"]*")*[^"]*$)`)).map((c) => c.trim().replace(/^"|"$/g, ""));
+  const cab = corta(linhas[0] || "").map((c) => c.toLowerCase());
+  const col = (re) => cab.findIndex((c) => re.test(c));
+  const d = col(/^data|date/), t = col(/descri|hist|title|memo|lan[cç]amento/), v = col(/valor|amount/);
+  if (d < 0 || t < 0 || v < 0) return null;
+  return linhas.slice(1).map(corta).map((c) => {
+    const m = (c[d] || "").match(/^(\d{2})\/(\d{2})\/(\d{4})/);
+    return { data: m ? `${m[3]}-${m[2]}-${m[1]}` : (c[d] || "").slice(0, 10), descricao: c[t] || "", valor: valorBR(c[v] || "") };
+  }).filter((x) => /^\d{4}-\d{2}-\d{2}$/.test(x.data) && x.valor);
+}
+
+function Contas({ data, update, theme }) {
+  const [aba, setAba] = useState("Contas");
+  const [linhas, setLinhas] = useState(null);
+  const [conta, setConta] = useState("");
+  const parcelas = data.purchases.flatMap((p) => p.parcelas.map((x) => ({ ...x, p })));
+  const soma = (l) => l.reduce((s, x) => s + Number(x.valor), 0);
+  const saldo = (c) => c.inicial + soma(data.incomes.filter((i) => i.conta === c.nome)) - soma(data.expenses.filter((e) => e.contaId === c.id)) - soma(parcelas.filter((x) => x.paga && x.contaId === c.id))
+    + soma(data.transfers.filter((t) => t.para === c.nome)) - soma(data.transfers.filter((t) => t.de === c.nome));
+  const nomes = data.contas.map((c) => c.nome);
+  const btn = { padding: "7px 10px", borderRadius: 8, border: `1px solid ${theme.border}`, background: theme.surface, color: theme.text, fontSize: 12.5 };
+  const pagar = (cartao, venc, paga) => {
+    const c = data.contas.find((x) => x.nome === conta);
+    if (!confirm(paga ? "Reabrir esta fatura?" : `Marcar fatura como paga${c ? " com a conta " + c.nome : ", sem descontar de uma conta"}?`)) return;
+    update((d) => { d.purchases.filter((p) => p.cartaoId === cartao).forEach((p) => p.parcelas.filter((x) => x.vencimento === venc).forEach((x) => { x.paga = !paga; x.contaId = paga ? undefined : c?.id; })); return d; });
+  };
+  const chave = (x) => `${x.data}|${Math.abs(x.valor).toFixed(2)}|${x.descricao.toLowerCase()}`;
+  const abrir = async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    const buf = await f.arrayBuffer();
+    let txt = new TextDecoder("utf-8").decode(buf);
+    if (txt.includes("\uFFFD")) txt = new TextDecoder("latin1").decode(buf);
+    const r = lerCSV(txt);
+    if (!r?.length) return alert("Não reconheci o arquivo. Ele precisa ter as colunas data, descrição e valor.");
+    const existentes = new Set([...data.expenses, ...data.incomes].map((x) => chave({ ...x, descricao: x.descricao || "", valor: Number(x.valor) })));
+    const outros = (data.categories.find((c) => c.nome === "Outros") || data.categories[0])?.id;
+    setLinhas(r.map((x) => { const dup = existentes.has(chave(x)); return { ...x, dup, usar: !dup && !/fatura|pagamento recebido/i.test(x.descricao), cat: outros }; }));
+  };
+  const importar = () => {
+    const c = data.contas.find((x) => x.nome === conta);
+    update((d) => {
+      linhas.filter((x) => x.usar).forEach((x) => {
+        if (x.valor < 0) d.expenses.push({ id: uid(), valor: -x.valor, data: x.data, descricao: x.descricao, categoriaId: x.cat, contaId: c?.id, formaPagamento: "Débito", hora: "", local: "", obs: "Importado de CSV" });
+        else d.incomes.push({ id: uid(), valor: x.valor, data: x.data, descricao: x.descricao, categoria: "Outros", conta: c?.nome || "" });
+      });
+      return d;
+    });
+    setLinhas(null); alert("Importação concluída.");
+  };
+  const escolheConta = <Field label="Conta"><select value={conta} onChange={(e) => setConta(e.target.value)} style={inputStyle(theme)}><option value="">Nenhuma</option>{nomes.map((n) => <option key={n}>{n}</option>)}</select></Field>;
+
+  return <div>
+    <div style={{ display: "flex", gap: 6, marginBottom: 12 }}>{["Contas", "Cartões", "Importar"].map((a) => <button key={a} style={{ ...btn, flex: 1, background: a === aba ? theme.primary : theme.surface, color: a === aba ? "#fff" : theme.text }} onClick={() => setAba(a)}>{a}</button>)}</div>
+    {aba === "Contas" && <>
+      {data.contas.map((c) => <Linha key={c.id} theme={theme} titulo={c.nome} sub="Saldo calculado pelos lançamentos ligados à conta" onDel={() => update((d) => { d.contas = d.contas.filter((x) => x.id !== c.id); return d; })}><strong>{fmt(saldo(c))}</strong></Linha>)}
+      <Form theme={theme} botao="Adicionar conta" onSave={(v) => nomes.includes(v.nome) ? alert("Já existe uma conta com esse nome.") : update((d) => { d.contas.push({ id: uid(), nome: v.nome, inicial: valorBR(v.inicial) || 0 }); return d; })} campos={[{ k: "nome", label: "Nome da conta" }, { k: "inicial", label: "Saldo inicial (R$)", opc: true }]} />
+      {nomes.length > 1 && <><SectionTitle theme={theme}>Transferência</SectionTitle>
+        <Form key={nomes.join()} theme={theme} botao="Transferir (apenas registro)" onSave={(v) => v.de === v.para ? alert("Escolha contas diferentes.") : update((d) => { d.transfers.push({ id: uid(), ...v, valor: valorBR(v.valor) }); return d; })} campos={[{ k: "de", label: "De", ops: nomes }, { k: "para", label: "Para", ops: nomes }, { k: "valor", label: "Valor", num: true }, { k: "data", label: "Data", type: "date" }]} /></>}
+      {data.transfers.map((t) => <Linha key={t.id} theme={theme} titulo={`${t.de} → ${t.para}`} sub={`${br(t.data)} · ${fmt(t.valor)}`} onDel={() => update((d) => { d.transfers = d.transfers.filter((x) => x.id !== t.id); return d; })} />)}
+    </>}
+    {aba === "Cartões" && <>
+      {escolheConta}
+      {data.cards.map((k) => {
+        const minhas = parcelas.filter((x) => x.p.cartaoId === k.id);
+        const usado = soma(minhas.filter((x) => !x.paga));
+        return <Linha key={k.id} theme={theme} titulo={k.nome} sub={`Fecha dia ${k.fecha} · vence dia ${k.vence}`} onDel={() => update((d) => { d.cards = d.cards.filter((x) => x.id !== k.id); return d; })}>
+          Limite: {fmt(k.limite)} · Disponível: {fmt(k.limite - usado)}
+          {[...new Set(minhas.map((x) => x.vencimento))].sort().map((v) => { const l = minhas.filter((x) => x.vencimento === v), paga = l.every((x) => x.paga); return (
+            <div key={v} style={{ display: "flex", justifyContent: "space-between", marginTop: 6 }}><span>{br(v)}: {fmt(soma(l))}</span><button style={btn} onClick={() => pagar(k.id, v, paga)}>{paga ? "✓ Paga" : "Pagar"}</button></div>); })}
+        </Linha>;
+      })}
+      {data.cards.length > 0 && <><SectionTitle theme={theme}>Nova compra no cartão</SectionTitle>
+        <Form key={data.cards.length} theme={theme} botao="Registrar compra" campos={[{ k: "cartao", label: "Cartão", ops: data.cards.map((c) => c.nome) }, { k: "nome", label: "Descrição" }, { k: "valor", label: "Valor total", num: true },
+          { k: "n", label: "Parcelas (vazio = 1)", num: true, opc: true }, { k: "data", label: "Data da compra", type: "date" }, { k: "cat", label: "Categoria", ops: data.categories.map((c) => c.nome) }]}
+          onSave={(v) => {
+            const k = data.cards.find((c) => c.nome === v.cartao), n = Math.max(1, parseInt(v.n) || 1), total = valorBR(v.valor), vp = Math.floor(total * 100 / n) / 100, v1 = primeiroVenc(v.data, k.fecha, k.vence);
+            update((d) => { d.purchases.push({ id: uid(), cartaoId: k.id, nome: v.nome, valorTotal: total, qtdParcelas: n, valorParcela: vp, formaPagamento: "Crédito", categoriaId: d.categories.find((c) => c.nome === v.cat)?.id,
+              parcelas: Array.from({ length: n }, (_, i) => ({ n: i + 1, valor: i === n - 1 ? Number((total - vp * (n - 1)).toFixed(2)) : vp, vencimento: diaNoMes(addMonthsToDate(v1.slice(0, 7) + "-01", i).slice(0, 7), k.vence), paga: false })) }); return d; });
+          }} /></>}
+      <SectionTitle theme={theme}>Novo cartão</SectionTitle>
+      <Form theme={theme} botao="Adicionar cartão" onSave={(v) => update((d) => { d.cards.push({ id: uid(), nome: v.nome, limite: valorBR(v.limite), fecha: Math.min(31, Math.max(1, parseInt(v.fecha) || 1)), vence: Math.min(31, Math.max(1, parseInt(v.vence) || 1)) }); return d; })}
+        campos={[{ k: "nome", label: "Nome do cartão" }, { k: "limite", label: "Limite", num: true }, { k: "fecha", label: "Dia do fechamento", num: true }, { k: "vence", label: "Dia do vencimento", num: true }]} />
+    </>}
+    {aba === "Importar" && <Card theme={theme}>
+      {escolheConta}
+      <Field label="Arquivo CSV (negativo = despesa, positivo = receita)"><input type="file" accept=".csv,text/csv" onChange={abrir} /></Field>
+      {linhas && <>
+        {linhas.map((x, i) => { const muda = (o) => setLinhas(linhas.map((y, j) => j === i ? { ...y, ...o } : y)); return (
+          <div key={i} style={{ borderTop: `1px solid ${theme.border}`, padding: "6px 0", fontSize: 13 }}>
+            <label><input type="checkbox" checked={x.usar} onChange={() => muda({ usar: !x.usar })} /> {br(x.data)} · {x.descricao} · {fmt(x.valor)}{x.dup && " (possível duplicado)"}</label>
+            {x.valor < 0 && <select value={x.cat} onChange={(e) => muda({ cat: e.target.value })} style={inputStyle(theme)}>{data.categories.map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}</select>}
+          </div>); })}
+        <PrimaryBtn theme={theme} full onClick={importar}>Importar selecionados</PrimaryBtn>
+      </>}
+    </Card>}
+  </div>;
+}
+
+/* ---------------- Evolução, aportes e cursos ---------------- */
+function Evolucao({ data, update, theme }) {
+  const [periodo, setPeriodo] = useState("30 dias");
+  const cdi = useCDI(data.fixa);
+  const h = hojeLocal();
+  const soma = (l) => l.reduce((s, x) => s + Number(x.valor), 0);
+  const parcelas = data.purchases.flatMap((p) => p.parcelas);
+  const contas = data.contas.reduce((s, c) => s + c.inicial + soma(data.incomes.filter((i) => i.conta === c.nome)) - soma(data.expenses.filter((e) => e.contaId === c.id)) - soma(parcelas.filter((x) => x.paga && x.contaId === c.id))
+    + soma(data.transfers.filter((t) => t.para === c.nome)) - soma(data.transfers.filter((t) => t.de === c.nome)), 0);
+  const fixas = data.fixa.map((f) => calcFixa(f, cdi.serie));
+  const invest = fixas.reduce((s, r) => s + r.liquido, 0) + posicoes(data).reduce((s, p) => s + p.valor, 0);
+  const dividas = soma(parcelas.filter((x) => !x.paga));
+  const pronto = !fixas.some((r) => r.semDado);
+  const foto = { contas: +contas.toFixed(2), invest: +invest.toFixed(2), dividas: +dividas.toFixed(2) };
+  const texto = JSON.stringify(foto);
+  useEffect(() => {
+    if (pronto && (contas || invest || dividas) && JSON.stringify(data.hist[h]) !== texto) update((d) => { d.hist[h] = foto; return d; });
+  }, [texto, pronto]);
+  const n = { "7 dias": 7, "30 dias": 30, "6 meses": 183, "12 meses": 365, "Tudo": 99999 }[periodo];
+  const pontos = Object.keys(data.hist).sort().filter((d) => dias(d, h) < n).map((d) => ({ dia: br(d).slice(0, 5), ...data.hist[d], liquido: data.hist[d].contas + data.hist[d].invest - data.hist[d].dividas }));
+  const meses = Array.from({ length: 6 }, (_, i) => { const mk = addMonthsToDate(h.slice(0, 7) + "-01", i - 5).slice(0, 7), t = computeMonthTotals(data, mk); return { mes: mk.slice(5) + "/" + mk.slice(2, 4), receitas: t.totalIncome, despesas: t.totalCommitted }; });
+  const eixo = { tick: { fontSize: 10 } };
+  return <div>
+    <Card theme={theme}>
+      <strong>Patrimônio líquido: {fmt(contas + invest - dividas)}</strong>
+      <div style={{ fontSize: 12.5 }}>Contas {fmt(contas)} · Investimentos {fmt(invest)} · Parcelas em aberto {fmt(dividas)}</div>
+      <select value={periodo} onChange={(e) => setPeriodo(e.target.value)} style={{ ...inputStyle(theme), margin: "8px 0" }}>{["7 dias", "30 dias", "6 meses", "12 meses", "Tudo"].map((o) => <option key={o}>{o}</option>)}</select>
+      {pontos.length < 2 ? <div style={{ fontSize: 13, color: theme.textMuted, padding: "12px 0" }}>O gráfico aparece quando houver registros em pelo menos dois dias.</div> : <ResponsiveContainer width="100%" height={200}><BarChart data={pontos}><XAxis dataKey="dia" {...eixo} /><YAxis width={50} {...eixo} /><Tooltip formatter={(v) => fmt(v)} />
+        <Bar dataKey="liquido" name="Líquido" fill={theme.primary} /><Bar dataKey="invest" name="Investimentos" fill="#3B82F6" /><Bar dataKey="dividas" name="Dívidas" fill={theme.danger} /></BarChart></ResponsiveContainer>}
+      <div style={{ fontSize: 11.5, color: theme.textMuted }}>O histórico é gravado a partir de agora, nos dias em que você abrir o app.</div>
+    </Card>
+    <Card theme={theme}><strong>Receitas x despesas</strong>
+      <ResponsiveContainer width="100%" height={180}><BarChart data={meses}><XAxis dataKey="mes" {...eixo} /><YAxis width={50} {...eixo} /><Tooltip formatter={(v) => fmt(v)} /><Bar dataKey="receitas" name="Receitas" fill={theme.primary} /><Bar dataKey="despesas" name="Despesas" fill={theme.danger} /></BarChart></ResponsiveContainer>
+    </Card>
+  </div>;
+}
+
+function Aportes({ data, update, theme }) {
+  if (!data.goals.length) return null;
+  return <div><SectionTitle theme={theme}>Registrar aporte</SectionTitle>
+    <Form key={data.goals.length} theme={theme} botao="Somar à meta" campos={[{ k: "meta", label: "Meta", ops: data.goals.map((g) => g.nome) }, { k: "valor", label: "Valor (negativo para retirar)", num: true }, { k: "data", label: "Data", type: "date" }]}
+      onSave={(v) => { const valor = valorBR(v.valor); if (!valor) return alert("Valor inválido."); update((d) => { const g = d.goals.find((x) => x.nome === v.meta); g.valorAtual = Number(g.valorAtual || 0) + valor; g.historico = [...(g.historico || []), { valor, data: v.data }]; return d; }); }} />
+    {data.goals.map((g) => { const falta = Math.max(0, g.valorDesejado - g.valorAtual), m = Math.max(1, Math.ceil(dias(hojeLocal(), g.prazo) / 30)); return (
+      <Linha key={g.id} theme={theme} titulo={g.nome} sub={`Falta ${fmt(falta)}${falta ? ` · cerca de ${fmt(falta / m)} por mês até ${br(g.prazo)}` : " · concluída"}`}>
+        {(g.historico || []).slice(-5).reverse().map((a, i) => <div key={i}>{br(a.data)}: {fmt(a.valor)}</div>)}
+      </Linha>); })}
+  </div>;
+}
+
+function Cursos({ data, update, theme }) {
+  const acha = (d, id) => d.cursos.find((c) => c.id === id);
+  const btn = { padding: "7px 10px", borderRadius: 8, border: `1px solid ${theme.border}`, background: theme.surface, color: theme.text, fontSize: 12.5, marginRight: 6, marginTop: 6 };
+  const pedir = (texto) => valorBR(prompt(texto) || "");
+  return <div><SectionTitle theme={theme}>Meus cursos e leituras</SectionTitle>
+    {data.cursos.map((c) => <Linha key={c.id} theme={theme} titulo={c.nome} sub={`${c.feitas}/${c.total} aulas ou capítulos · ${c.horas} h estudadas`} onDel={() => update((d) => { d.cursos = d.cursos.filter((x) => x.id !== c.id); return d; })}>
+      <progress value={c.feitas} max={c.total} style={{ width: "100%" }} />
+      <button style={btn} onClick={() => update((d) => { const x = acha(d, c.id); x.feitas = Math.min(x.total, x.feitas + 1); return d; })}>+1 aula</button>
+      <button style={btn} onClick={() => update((d) => { const x = acha(d, c.id); x.feitas = Math.max(0, x.feitas - 1); return d; })}>−1</button>
+      <button style={btn} onClick={() => { const v = pedir("Quantas horas estudou?"); if (v > 0) update((d) => { acha(d, c.id).horas += v; return d; }); }}>+ horas</button>
+      <button style={btn} onClick={() => { update((d) => { d.agenda.push({ id: uid(), titulo: "Estudar: " + c.nome, cat: "Estudos", data: hojeLocal(), prio: "Média", repete: "Não repete" }); return d; }); alert("Sessão criada para hoje na Agenda. Lá você pode mudar a data."); }}>Agendar</button>
+      <button style={btn} onClick={() => { update((d) => { const agora = new Date().toISOString(); d.notes.push({ id: uid(), titulo: "Resumo: " + c.nome, texto: "", cat: "Estudos", tags: c.nome, fav: false, arq: false, lixo: false, criada: agora, editada: agora }); return d; }); alert("Anotação criada em Anotações."); }}>Criar resumo</button>
+    </Linha>)}
+    <Form theme={theme} botao="Adicionar" onSave={(v) => update((d) => { d.cursos.push({ id: uid(), nome: v.nome, total: Math.max(1, parseInt(v.total) || 1), feitas: 0, horas: 0 }); return d; })} campos={[{ k: "nome", label: "Curso ou livro" }, { k: "total", label: "Total de aulas ou capítulos", num: true }]} />
+  </div>;
+}
+
+/* ---------------- Extras de anotações, agenda e relatórios ---------------- */
+function formatar(linha) {
+  return linha.split(/(\*\*[^*]+\*\*|~~[^~]+~~|__[^_]+__|\*[^*]+\*|https?:\/\/\S+)/).map((p, i) =>
+    p.startsWith("**") && p.length > 4 ? <b key={i}>{p.slice(2, -2)}</b> : p.startsWith("~~") && p.length > 4 ? <s key={i}>{p.slice(2, -2)}</s>
+      : p.startsWith("__") && p.length > 4 ? <u key={i}>{p.slice(2, -2)}</u> : p.startsWith("*") && p.endsWith("*") && p.length > 2 ? <i key={i}>{p.slice(1, -1)}</i>
+      : p.startsWith("http") ? <a key={i} href={p} target="_blank" rel="noreferrer">{p}</a> : p);
+}
+
+function ExtrasNota({ n, data, update, theme }) {
+  const nota = (d) => d.notes.find((x) => x.id === n.id);
+  useEffect(() => {
+    update((d) => { const x = nota(d), v = x.versoes || []; if (x.texto && v[0]?.texto !== x.texto) x.versoes = [{ texto: x.texto, quando: new Date().toISOString() }, ...v].slice(0, 5); return d; });
+  }, [n.id]);
+  const btn = { padding: "6px 9px", borderRadius: 8, border: `1px solid ${theme.border}`, background: theme.surface, color: theme.text, fontSize: 12.5 };
+  const anexar = (e) => {
+    const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+    const usado = data.notes.flatMap((x) => x.anexos || []).reduce((s, a) => s + a.dados.length, 0);
+    if (f.size > 300000 || usado + f.size * 1.4 > 2000000) return alert("Limite: 300 KB por arquivo e cerca de 2 MB no total.");
+    const r = new FileReader();
+    r.onload = () => update((d) => { const x = nota(d); x.anexos = [...(x.anexos || []), { id: uid(), nome: f.name, dados: r.result }]; return d; });
+    r.readAsDataURL(f);
+  };
+  return <div style={{ marginTop: 10, fontSize: 13 }}>
+    <div style={{ color: theme.textMuted, fontSize: 11.5 }}>Formatação: # título, ## subtítulo, - lista, 1. numerada, &gt; citação, --- separador, **negrito**, *itálico*, __sublinhado__, ~~riscado~~</div>
+    {n.texto && <details><summary>Ver formatado</summary>{n.texto.split("\n").map((l, i) =>
+      l === "---" ? <hr key={i} /> : l.startsWith("## ") ? <h4 key={i}>{formatar(l.slice(3))}</h4> : l.startsWith("# ") ? <h3 key={i}>{formatar(l.slice(2))}</h3>
+        : l.startsWith("> ") ? <blockquote key={i}>{formatar(l.slice(2))}</blockquote> : <div key={i} style={{ minHeight: 8 }}>{formatar(l.replace(/^- /, "• "))}</div>)}</details>}
+    <Field label="Anexar arquivo"><input type="file" accept=".pdf,.docx,.xlsx,.txt,image/*" onChange={anexar} /></Field>
+    {(n.anexos || []).map((a) => <div key={a.id}>
+      {a.dados.startsWith("data:image") && <img src={a.dados} alt={a.nome} style={{ maxWidth: "100%" }} />}
+      <a href={a.dados} download={a.nome} style={{ color: theme.primary }}>{a.nome}</a>{" "}
+      <button style={btn} onClick={() => confirm("Remover anexo?") && update((d) => { const x = nota(d); x.anexos = x.anexos.filter((y) => y.id !== a.id); return d; })}>Remover</button></div>)}
+    {(n.versoes || []).length > 0 && <details><summary>Versões anteriores</summary>{n.versoes.map((v, i) => <div key={i}>{br(v.quando.slice(0, 10))}: {v.texto.slice(0, 40)}{" "}
+      <button style={btn} onClick={() => confirm("Restaurar esta versão?") && update((d) => { const x = nota(d); x.versoes = [{ texto: x.texto, quando: new Date().toISOString() }, ...x.versoes].slice(0, 5); x.texto = v.texto; return d; })}>Restaurar</button></div>)}</details>}
+    {data.agenda.filter((t) => t.notaId === n.id).map((t) => <div key={t.id}>Vinculada a: {t.titulo} ({br(t.data)})</div>)}
+  </div>;
+}
+
+function ExtrasEvento({ t, data, update, theme }) {
+  const muda = (fn) => update((d) => { fn(d.agenda.find((x) => x.id === t.id)); return d; });
+  const nota = data.notes.find((n) => n.id === t.notaId && !n.lixo);
+  return <div style={{ margin: "6px 0" }}>
+    {(t.subs || []).map((s, i) => <label key={i} style={{ display: "block" }}><input type="checkbox" checked={s.ok} onChange={() => muda((e) => { e.subs[i].ok = !e.subs[i].ok; })} /> {s.txt}</label>)}
+    <button onClick={() => { const txt = prompt("Nova subtarefa"); if (txt) muda((e) => { e.subs = [...(e.subs || []), { txt, ok: false }]; }); }}>+ subtarefa</button>
+    {(!t.repete || t.repete === "Não repete") && <select value={t.status || "Pendente"} onChange={(e) => { const v = e.target.value; muda((x) => { x.status = v; }); }} style={inputStyle(theme)}>{["Pendente", "Em andamento", "Cancelada"].map((o) => <option key={o}>{o}</option>)}</select>}
+    <select value={t.notaId || ""} onChange={(e) => { const v = e.target.value; muda((x) => { x.notaId = v; }); }} style={inputStyle(theme)}>
+      <option value="">Sem anotação vinculada</option>{data.notes.filter((n) => !n.lixo).map((n) => <option key={n.id} value={n.id}>{n.titulo || "Sem título"}</option>)}</select>
+    {nota && <details><summary>Abrir anotação</summary><div style={{ whiteSpace: "pre-wrap" }}>{nota.texto}</div></details>}
+  </div>;
+}
+
+function Filtros({ data, theme }) {
+  const [f, setF] = useState({ de: hojeLocal().slice(0, 8) + "01", ate: hojeLocal(), tipo: "Tudo", cat: "", conta: "" });
+  const nomeCat = (id) => data.categories.find((c) => c.id === id)?.nome || "";
+  const nomeConta = (id) => data.contas.find((c) => c.id === id)?.nome || "";
+  const itens = [
+    ...data.expenses.map((e) => ({ tipo: "Despesa", data: e.data, desc: e.descricao, valor: Number(e.valor), cat: nomeCat(e.categoriaId), conta: nomeConta(e.contaId) })),
+    ...data.incomes.map((e) => ({ tipo: "Receita", data: e.data, desc: e.descricao, valor: Number(e.valor), cat: e.categoria || "", conta: e.conta || "" })),
+    ...data.purchases.flatMap((p) => p.parcelas.map((x) => ({ tipo: "Despesa", data: x.vencimento, desc: `${p.nome} (${x.n}/${p.qtdParcelas})`, valor: Number(x.valor), cat: nomeCat(p.categoriaId), conta: nomeConta(x.contaId) }))),
+  ].filter((x) => x.data >= f.de && x.data <= f.ate && (f.tipo === "Tudo" || x.tipo === f.tipo) && (!f.cat || x.cat === f.cat) && (!f.conta || x.conta === f.conta)).sort((a, b) => b.data.localeCompare(a.data));
+  const total = (t) => itens.filter((x) => x.tipo === t).reduce((s, x) => s + x.valor, 0);
+  const sel = (k, vazio, ops) => <select value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} style={inputStyle(theme)}><option value={k === "tipo" ? "Tudo" : ""}>{vazio}</option>{ops.map((o) => <option key={o}>{o}</option>)}</select>;
+  const csv = () => "\uFEFF" + ["Data;Tipo;Descrição;Categoria;Conta;Valor", ...itens.map((x) => [br(x.data), x.tipo, x.desc, x.cat, x.conta, x.valor.toFixed(2).replace(".", ",")]
+    .map((v) => { const s = String(v || ""); return `"${(/^[=+\-@]/.test(s) ? "'" + s : s).replace(/"/g, '""')}"`; }).join(";"))].join("\r\n");
+  return <Card theme={theme}><strong>Relatório por período</strong>
+    {["de", "ate"].map((k) => <Field key={k} label={k === "de" ? "De" : "Até"}><input type="date" value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} style={inputStyle(theme)} /></Field>)}
+    {sel("tipo", "Receitas e despesas", ["Receita", "Despesa"])}
+    {sel("cat", "Todas as categorias", [...new Set([...data.categories.map((c) => c.nome), ...data.incomes.map((i) => i.categoria).filter(Boolean)])])}
+    {sel("conta", "Todas as contas", data.contas.map((c) => c.nome))}
+    <div style={{ margin: "8px 0" }}>Receitas: {fmt(total("Receita"))} · Despesas: {fmt(total("Despesa"))}</div>
+    {itens.slice(0, 30).map((x, i) => <div key={i} style={{ fontSize: 12.5 }}>{br(x.data)} · {x.desc || x.cat} · {x.tipo === "Despesa" ? "−" : "+"}{fmt(x.valor)}</div>)}
+    <PrimaryBtn theme={theme} full onClick={() => baixar("relatorio.csv", csv(), "text/csv")}>Exportar CSV ({itens.length})</PrimaryBtn>
+    <div style={{ fontSize: 11.5, color: theme.textMuted }}>Não inclui as despesas da aba Recorrentes.</div>
+  </Card>;
+}
+
+document.getElementById("boot-loading")?.remove();
+const root = createRoot(document.getElementById("root"));
+root.render(<App />);
+</script>
+</body>
+</html>
